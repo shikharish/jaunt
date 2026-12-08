@@ -159,6 +159,15 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
                 || detected_exit.is_some_and(|c| c != 0)
                 || (call_kind == ToolKind::Shell && has_hard_error_signature(&tr.content));
 
+            // A later successful run of the same command resolves its earlier failures:
+            // stale errors would otherwise crowd the handoff and mislead the next agent.
+            if !failed && call_kind == ToolKind::Shell && !cmd_hint.is_empty() {
+                let key = normalize_command(&cmd_hint);
+                state.failing_commands.retain(|f| normalize_command(&f.command) != key);
+                let prefix = format!("{}::", cmd_hint);
+                seen_failures.retain(|k| !k.starts_with(&prefix));
+            }
+
             if failed {
                 let error_excerpt = extract_error_block(&tr.content, 2400);
                 if !error_excerpt.trim().is_empty() {
@@ -290,6 +299,12 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
 
     let mut processed_turns: Vec<Turn> = Vec::with_capacity(raw.turns.len());
     let total_turns = raw.turns.len();
+    // The newest tool outputs describe the live state (last command run, last check); keep their
+    // head and tail instead of folding them to one line. Older outputs are folded.
+    const RECENT_UNFOLDED_RESULTS: usize = 6;
+    const RECENT_RESULT_MAX_CHARS: usize = 1600;
+    let total_results: usize = raw.turns.iter().map(|t| t.tool_results.len()).sum();
+    let mut result_seq = 0usize;
 
     for (idx, turn) in raw.turns.iter().enumerate() {
         if opts.drop_system_prompts && turn.role == Role::System {
@@ -343,6 +358,8 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         // Smart tool-output folding WITHOUT cloning raw 25KB passing tool output buffers!
         let mut tool_results = Vec::with_capacity(turn.tool_results.len());
         for tr in &turn.tool_results {
+            result_seq += 1;
+            let recent_result = result_seq + RECENT_UNFOLDED_RESULTS > total_results;
             if opts.fold_tool_outputs {
                 let raw_tok = if tr.original_tokens > 0 {
                     tr.original_tokens
@@ -363,6 +380,14 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
                         } else {
                             (tr.content.clone(), false)
                         }
+                    } else {
+                        (tr.content.clone(), false)
+                    }
+                } else if recent_result && tr.kind != ToolKind::ReadFile {
+                    // File reads stay folded: the File Ledger records them and the file is on disk.
+                    if tr.content.len() > RECENT_RESULT_MAX_CHARS {
+                        folded_tool_outputs += 1;
+                        (clip_head_tail(&tr.content, RECENT_RESULT_MAX_CHARS), true)
                     } else {
                         (tr.content.clone(), false)
                     }
@@ -603,7 +628,7 @@ pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> 
                 .unwrap_or_default();
             md.push_str(&format!(
                 "### `{}`{}\n```text\n{}\n```\n",
-                fc.command,
+                one_line_clip(&fc.command, 160),
                 code_str,
                 fc.error_output.trim_end()
             ));
@@ -693,64 +718,100 @@ fn select_turns_within_budget(
         return Vec::new();
     }
 
-    let mut chosen: Vec<bool> = vec![false; turns.len()];
-    let mut used = 0usize;
+    // Group an assistant turn that makes tool calls with the turns that carry its results, so a
+    // call is never kept without its result (or the reverse) -- native APIs reject such orphans.
+    let is_results_only = |t: &Turn| {
+        t.text.trim().is_empty()
+            && t.tool_calls.is_empty()
+            && !t.tool_results.is_empty()
+            && matches!(t.role, Role::Tool | Role::User)
+    };
+    let mut units: Vec<(usize, usize)> = Vec::new(); // [start, end)
+    let mut i = 0;
+    while i < turns.len() {
+        let start = i;
+        i += 1;
+        if !turns[start].tool_calls.is_empty() {
+            while i < turns.len() && is_results_only(&turns[i]) {
+                i += 1;
+            }
+        }
+        units.push((start, i));
+    }
+    let unit_tokens: Vec<usize> = units
+        .iter()
+        .map(|&(s, e)| turns[s..e].iter().map(|t| t.estimated_tokens()).sum())
+        .collect();
 
-    // Pass 1: Keep recent tail window (newest first so latest state always wins)
-    let tail_start = turns.len().saturating_sub(preserve_recent_turns);
-    for idx in (tail_start..turns.len()).rev() {
-        let tok = turns[idx].estimated_tokens();
+    let mut chosen: Vec<bool> = vec![false; units.len()];
+    let mut used = 0usize;
+    let last_unit = units.len() - 1;
+
+    // Pass 1: the recent tail window, newest first, so the latest state always wins.
+    let tail_turn_start = turns.len().saturating_sub(preserve_recent_turns);
+    for u in (0..units.len()).rev() {
+        if units[u].1 <= tail_turn_start {
+            break;
+        }
+        let tok = unit_tokens[u];
         if used + tok <= remaining_budget {
-            chosen[idx] = true;
+            chosen[u] = true;
             used += tok;
-        } else if idx + 2 >= turns.len() && remaining_budget.saturating_sub(used) >= 64 {
-            // Trim single oversized latest turn to fit remaining budget rather than dropping it
-            chosen[idx] = true;
+        } else if u == last_unit && remaining_budget.saturating_sub(used) >= 64 {
+            // Keep the oversized latest unit; it is trimmed to the budget below.
+            chosen[u] = true;
             used = remaining_budget;
             break;
         }
     }
 
-    // Pass 2: Pull in any earlier turns with failing tool results
-    for idx in (0..tail_start).rev() {
-        let has_failure = turns[idx].tool_results.iter().any(|r| {
-            r.is_error || r.exit_code.is_some_and(|c| c != 0)
+    // Pass 2: earlier units with failing tool results.
+    for u in (0..units.len()).rev() {
+        if chosen[u] {
+            continue;
+        }
+        let (s, e) = units[u];
+        let has_failure = turns[s..e].iter().any(|t| {
+            t.tool_results
+                .iter()
+                .any(|r| r.is_error || r.exit_code.is_some_and(|c| c != 0))
         });
-        if has_failure {
-            let tok = turns[idx].estimated_tokens();
-            if used + tok <= remaining_budget {
-                chosen[idx] = true;
-                used += tok;
-            }
+        if has_failure && used + unit_tokens[u] <= remaining_budget {
+            chosen[u] = true;
+            used += unit_tokens[u];
         }
     }
 
-    // Pass 3: Pull in earlier substantive user/assistant turns (newest first) while budget allows
-    for idx in (0..tail_start).rev() {
-        if chosen[idx] {
-            continue;
-        }
-        if matches!(turns[idx].role, Role::User | Role::Assistant) && !turns[idx].text.trim().is_empty() {
-            // Skip pure tool-chatter assistant turns with no text
-            let tok = turns[idx].estimated_tokens();
-            if used + tok <= remaining_budget {
-                chosen[idx] = true;
-                used += tok;
-            }
+    // Pass 3: fill the rest of the budget with the newest remaining units of any kind.
+    for u in (0..units.len()).rev() {
+        if !chosen[u] && used + unit_tokens[u] <= remaining_budget {
+            chosen[u] = true;
+            used += unit_tokens[u];
         }
     }
 
     let mut out = Vec::new();
     let mut running = 0usize;
-    for (idx, take) in chosen.into_iter().enumerate() {
-        if take {
-            let mut t = turns[idx].clone();
+    for (u, take) in chosen.into_iter().enumerate() {
+        if !take {
+            continue;
+        }
+        let (s, e) = units[u];
+        for t in &turns[s..e] {
+            let mut t = t.clone();
             let tok = t.estimated_tokens();
             if running + tok > remaining_budget && remaining_budget > running + 32 {
                 let allowed_chars = (remaining_budget - running).saturating_mul(3);
                 if t.text.len() > allowed_chars {
                     t.text = safe_truncate_utf8(&t.text, allowed_chars);
                     t.text.push_str("\n...[trimmed to budget]");
+                }
+                let per_result = allowed_chars / t.tool_results.len().max(1);
+                for r in &mut t.tool_results {
+                    if r.content.len() > per_result {
+                        r.content = clip_head_tail(&r.content, per_result.max(200));
+                        r.folded = true;
+                    }
                 }
             }
             running += t.estimated_tokens();
@@ -946,7 +1007,57 @@ fn parse_ledger_ranges(line: &str) -> Vec<(u32, u32)> {
     out
 }
 
-fn extract_call_hint(tc: &ToolCall) -> String {
+fn normalize_command(cmd: &str) -> String {
+    cmd.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// One-line, length-capped label for a (possibly multi-line) command or argument.
+pub fn one_line_clip(s: &str, max_chars: usize) -> String {
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max_chars {
+        flat
+    } else {
+        let cut: String = flat.chars().take(max_chars).collect();
+        format!("{}…", cut)
+    }
+}
+
+/// Keep the first and last lines of a long output, dropping the middle.
+fn clip_head_tail(s: &str, max_chars: usize) -> String {
+    if s.len() <= max_chars {
+        return s.to_string();
+    }
+    let lines: Vec<&str> = s.lines().collect();
+    let half = max_chars / 2;
+    let mut head = String::new();
+    let mut hi = 0;
+    while hi < lines.len() && head.len() + lines[hi].len() + 1 <= half {
+        head.push_str(lines[hi]);
+        head.push('\n');
+        hi += 1;
+    }
+    let mut tail: Vec<&str> = Vec::new();
+    let mut tail_len = 0;
+    let mut ti = lines.len();
+    while ti > hi && tail_len + lines[ti - 1].len() + 1 <= half {
+        ti -= 1;
+        tail_len += lines[ti].len() + 1;
+        tail.push(lines[ti]);
+    }
+    tail.reverse();
+    if hi == 0 && tail.is_empty() {
+        // a single giant line: cut by characters
+        return format!("{}\n... [output clipped]", safe_truncate_utf8(s, max_chars));
+    }
+    format!(
+        "{}... [{} lines omitted]\n{}",
+        head,
+        ti.saturating_sub(hi),
+        tail.join("\n")
+    )
+}
+
+pub fn extract_call_hint(tc: &ToolCall) -> String {
     if let Some(obj) = tc.arguments.as_object() {
         for key in [
             "command",

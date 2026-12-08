@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-08T15:28:41+0530",
+  "generated_at": "2026-12-08T15:40:30+0530",
   "machine": "darwin-arm64",
   "budget_tokens": 8000,
   "facts_checked": [
@@ -13,26 +13,26 @@
     "dirty diff hunk",
     "untracked file"
   ],
-  "passed": 4,
+  "passed": 5,
   "total": 5,
   "results": [
     {
       "target": "claude",
       "harness_binary": "/Users/shikhar/work/relay/.agent-notes/harnesses/node_modules/.bin/claude",
       "harness_version": "2.1.337 (Claude Code)",
-      "relay_ms": 6,
+      "relay_ms": 8,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 1305,
-        "reduction_pct": 97.64945334029792
+        "compacted_tokens": 2336,
+        "reduction_pct": 95.79243141987428
       },
-      "written": "$HOME/.claude/projects/-private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-j_82ah01-hyper-router/a97a11ea-f195-45a2-83d8-2715be7db113.jsonl",
-      "resume_command": "claude --resume a97a11ea-f195-45a2-83d8-2715be7db113",
+      "written": "$HOME/.claude/projects/-private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-pgktzxc2-hyper-router/f65993a5-b0ef-418b-a3e1-2d9c2a60a2f4.jsonl",
+      "resume_command": "claude --resume f65993a5-b0ef-418b-a3e1-2d9c2a60a2f4",
       "steps": [
         {
-          "cmd": "claude -p What exact compiler error are we fixing, in which file, and what is the next step? --resume a97a11ea-f195-45a2-83d8-2715be7db113 --model sonnet",
+          "cmd": "claude -p What exact compiler error are we fixing, in which file, and what is the next step? --resume f65993a5-b0ef-418b-a3e1-2d9c2a60a2f4 --model sonnet",
           "exit": 0,
-          "ms": 203,
+          "ms": 365,
           "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
           "stderr_tail": ""
         }
@@ -40,7 +40,7 @@
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "anthropic",
-      "main_request_bytes": 58006,
+      "main_request_bytes": 61164,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -62,24 +62,24 @@
       "relay_ms": 6,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 1305,
-        "reduction_pct": 97.64945334029792
+        "compacted_tokens": 2336,
+        "reduction_pct": 95.79243141987428
       },
-      "written": "$HOME/.codex/sessions/2026/12/08/rollout-2026-12-08T09-58-32-fb9bdfb0-4ec0-40bd-bcd3-d446fa536bf5.jsonl",
-      "resume_command": "codex resume fb9bdfb0-4ec0-40bd-bcd3-d446fa536bf5",
+      "written": "$HOME/.codex/sessions/2026/12/08/rollout-2026-12-08T10-10-21-b2a0227b-cdfd-41e5-a2f4-3b98b886223d.jsonl",
+      "resume_command": "codex resume b2a0227b-cdfd-41e5-a2f4-3b98b886223d",
       "steps": [
         {
-          "cmd": "codex exec resume fb9bdfb0-4ec0-40bd-bcd3-d446fa536bf5 What exact compiler error are we fixing, in which file, and what is the next step?",
+          "cmd": "codex exec resume b2a0227b-cdfd-41e5-a2f4-3b98b886223d What exact compiler error are we fixing, in which file, and what is the next step?",
           "exit": 0,
-          "ms": 418,
+          "ms": 608,
           "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
-          "stderr_tail": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\nOpenAI Codex v0.174.0\n--------\nworkdir: /private/var/folders/66/3w1lhzx11rz_9y99yfh5cyz00000gn/T/relay-load-j_82ah01/hyper-router\nmodel: mock-model\nprovider: mock\napproval: on-request\nsandbox: read-only\nreasoning effort: none\nreasoning summaries: none\nsession id: fb9bdfb0-4ec0-40bd-bcd3-d446fa536bf5\n--------\nuser\nWhat exact compiler error are we fixing, in which file, and what is the next step?\nwarning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\ncodex\nRELAY_MOCK_REPLY_OK\ntokens used\n105\n"
+          "stderr_tail": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\nOpenAI Codex v0.174.0\n--------\nworkdir: /private/var/folders/66/3w1lhzx11rz_9y99yfh5cyz00000gn/T/relay-load-pgktzxc2/hyper-router\nmodel: mock-model\nprovider: mock\napproval: on-request\nsandbox: read-only\nreasoning effort: none\nreasoning summaries: none\nsession id: b2a0227b-cdfd-41e5-a2f4-3b98b886223d\n--------\nuser\nWhat exact compiler error are we fixing, in which file, and what is the next step?\nwarning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\ncodex\nRELAY_MOCK_REPLY_OK\ntokens used\n105\n"
         }
       ],
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "responses",
-      "main_request_bytes": 51935,
+      "main_request_bytes": 55509,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -98,26 +98,26 @@
       "target": "opencode",
       "harness_binary": "/Users/shikhar/work/relay/.agent-notes/harnesses/node_modules/.bin/opencode",
       "harness_version": "1.19.6",
-      "relay_ms": 13,
+      "relay_ms": 16,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 1305,
-        "reduction_pct": 97.64945334029792
+        "compacted_tokens": 2336,
+        "reduction_pct": 95.79243141987428
       },
-      "written": "$HOME/.local/share/opencode/storage/relay-imports/ses_daae8cc78ffepi3FXT4fHMivxt.json",
-      "resume_command": "opencode import '$HOME/.local/share/opencode/storage/relay-imports/ses_daae8cc78ffepi3FXT4fHMivxt.json' && opencode -s ses_daae8cc78ffepi3FXT4fHMivxt",
+      "written": "$HOME/.local/share/opencode/storage/relay-imports/ses_daaddfc73ffeGylYN5AV1WJhk3.json",
+      "resume_command": "opencode import '$HOME/.local/share/opencode/storage/relay-imports/ses_daaddfc73ffeGylYN5AV1WJhk3.json' && opencode -s ses_daaddfc73ffeGylYN5AV1WJhk3",
       "steps": [
         {
-          "cmd": "opencode import $HOME/.local/share/opencode/storage/relay-imports/ses_daae8cc78ffepi3FXT4fHMivxt.json",
+          "cmd": "opencode import $HOME/.local/share/opencode/storage/relay-imports/ses_daaddfc73ffeGylYN5AV1WJhk3.json",
           "exit": 0,
-          "ms": 340,
-          "stdout_tail": "Imported session: ses_daae8cc78ffepi3FXT4fHMivxt\n",
+          "ms": 372,
+          "stdout_tail": "Imported session: ses_daaddfc73ffeGylYN5AV1WJhk3\n",
           "stderr_tail": ""
         },
         {
-          "cmd": "opencode run -s ses_daae8cc78ffepi3FXT4fHMivxt What exact compiler error are we fixing, in which file, and what is the next step?",
+          "cmd": "opencode run -s ses_daaddfc73ffeGylYN5AV1WJhk3 What exact compiler error are we fixing, in which file, and what is the next step?",
           "exit": 0,
-          "ms": 824,
+          "ms": 943,
           "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
           "stderr_tail": "\u001b[0m\n> build \u00b7 claude-opus-4-6\n\u001b[0m\n"
         }
@@ -125,7 +125,7 @@
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "anthropic",
-      "main_request_bytes": 39460,
+      "main_request_bytes": 42870,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -147,16 +147,16 @@
       "relay_ms": 6,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 1305,
-        "reduction_pct": 97.64945334029792
+        "compacted_tokens": 2336,
+        "reduction_pct": 95.79243141987428
       },
-      "written": "$HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-j_82ah01-hyper-router--/2026-12-08T09-58-34-988Z_c5a21b4d-4613-46fc-a714-5cb9cedf9133.jsonl",
-      "resume_command": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-j_82ah01-hyper-router--/2026-12-08T09-58-34-988Z_c5a21b4d-4613-46fc-a714-5cb9cedf9133.jsonl",
+      "written": "$HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-pgktzxc2-hyper-router--/2026-12-08T10-10-23-767Z_6ffef22b-abeb-4ed3-9a20-a0c0fb2ac674.jsonl",
+      "resume_command": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-pgktzxc2-hyper-router--/2026-12-08T10-10-23-767Z_6ffef22b-abeb-4ed3-9a20-a0c0fb2ac674.jsonl",
       "steps": [
         {
-          "cmd": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-j_82ah01-hyper-router--/2026-12-08T09-58-34-988Z_c5a21b4d-4613-46fc-a714-5cb9cedf9133.jsonl -p What exact compiler error are we fixing, in which file, and what is the next step? --provider mock --model mock-model --offline -ne -ns -nc -np --no-mcp -na",
+          "cmd": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-pgktzxc2-hyper-router--/2026-12-08T10-10-23-767Z_6ffef22b-abeb-4ed3-9a20-a0c0fb2ac674.jsonl -p What exact compiler error are we fixing, in which file, and what is the next step? --provider mock --model mock-model --offline -ne -ns -nc -np --no-mcp -na",
           "exit": 0,
-          "ms": 144,
+          "ms": 149,
           "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
           "stderr_tail": ""
         }
@@ -164,7 +164,7 @@
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "anthropic",
-      "main_request_bytes": 11816,
+      "main_request_bytes": 16251,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -188,7 +188,7 @@
     {
       "target": "agy",
       "mode": "handoff prompt (no native resume)",
-      "resume_command": "agy --resume 7df87964-0255-4b92-ae7c-559af75bf6a4  # or fresh session: agy -i \"$(cat '$HOME/brain/7df87964-0255-4b92-ae7c-559af75bf6a4/.system_generated/logs/relay-handoff.md')\"",
+      "resume_command": "agy -i \"$(cat '$HOME/brain/cba4cd01-bce8-4350-830e-5a467c1d8d05/.system_generated/logs/relay-handoff.md')\"",
       "facts_in_handoff": {
         "user goal": true,
         "modified file": true,
@@ -201,8 +201,8 @@
         "untracked file": true
       },
       "facts_score": "9/9",
-      "claims_native_resume": true,
-      "pass": false
+      "claims_native_resume": false,
+      "pass": true
     }
   ]
 }

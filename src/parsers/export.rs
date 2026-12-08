@@ -33,8 +33,21 @@ pub fn write_markdown(
         md.push_str("\n## Recent Active Turns\n");
         for turn in tail {
             let role = format!("{:?}", turn.role);
+            let has_body = !turn.text.trim().is_empty() || !turn.tool_calls.is_empty();
+            if has_body {
+                md.push_str(&format!("\n### [Turn {} — {}]\n", turn.index, role));
+            }
             if !turn.text.trim().is_empty() {
-                md.push_str(&format!("\n### [Turn {} — {}]\n{}\n", turn.index, role, turn.text.trim()));
+                md.push_str(&format!("{}\n", turn.text.trim()));
+            }
+            for tc in &turn.tool_calls {
+                let hint = crate::compact::extract_call_hint(tc);
+                let shown = if hint.is_empty() {
+                    crate::compact::one_line_clip(&tc.arguments.to_string(), 300)
+                } else {
+                    crate::compact::one_line_clip(&hint, 400)
+                };
+                md.push_str(&format!("\n→ `{}`: `{}`\n", tc.name, shown.replace('`', "'")));
             }
             for tr in &turn.tool_results {
                 let status = if tr.is_error { "ERROR" } else { "ok" };
