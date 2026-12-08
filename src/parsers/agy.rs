@@ -421,12 +421,7 @@ pub fn write(
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("relay-handoff.md");
-    let handoff_text = bundle
-        .turns
-        .first()
-        .filter(|t| crate::compact::is_relay_handoff_text(&t.text))
-        .map(|t| t.text.clone())
-        .unwrap_or_else(|| crate::compact::render_handoff_markdown(bundle, &bundle.state));
+    let handoff_text = crate::parsers::export::render_full_markdown(bundle);
     let _ = fs::write(&handoff_path, &handoff_text);
 
     let file = fs::File::create(&out_path)

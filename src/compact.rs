@@ -288,6 +288,9 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         raw.turns.iter().map(Turn::estimated_tokens).sum()
     };
     let original_turns = raw.turns.len();
+    // A session that already fits the budget is passed through: nothing is folded or shortened and
+    // the header is slim, because a full summary would only repeat what the transcript says.
+    let fits = original_tokens + 400 <= opts.budget_tokens;
 
     // Scale git diff byte cap to never exceed ~35% of the requested token budget
     let budget_diff_bytes = (opts.budget_tokens.saturating_mul(4) * 35 / 100).max(1024);
@@ -369,7 +372,7 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         for tr in &turn.tool_results {
             result_seq += 1;
             let recent_result = result_seq + RECENT_UNFOLDED_RESULTS > total_results;
-            if opts.fold_tool_outputs {
+            if opts.fold_tool_outputs && !fits {
                 let raw_tok = if tr.original_tokens > 0 {
                     tr.original_tokens
                 } else {
@@ -424,7 +427,7 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         }
 
         // Trim verbose intermediate assistant walls of text on older turns
-        let text = if !is_tail && turn.role == Role::Assistant && estimate_tokens(&turn.text) > 220 {
+        let text = if !fits && !is_tail && turn.role == Role::Assistant && estimate_tokens(&turn.text) > 220 {
             summarize_older_assistant_text(&turn.text, 600)
         } else {
             turn.text.clone()
@@ -445,7 +448,11 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     // Phase 3: Strict token-budget allocation with Tier-1 critical state protection
     // Measure Tier-1 handoff briefing cost first, progressively bounding secondary lists
     // (long historical read ledgers, huge diffs, oldest errors) so `--budget` is NEVER breached!
-    let mut handoff_md = render_handoff_markdown(raw, &state);
+    let mut handoff_md = if fits {
+        render_slim_header(raw, &state)
+    } else {
+        render_handoff_markdown(raw, &state)
+    };
     let mut handoff_tokens = estimate_tokens(&handoff_md);
 
     let handoff_ceiling = (opts.budget_tokens * 75 / 100).max(500).min(opts.budget_tokens);
@@ -461,8 +468,10 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
             let max_diff_chars = (handoff_ceiling / 2).saturating_mul(3).max(400);
             snap.diff_hunks = crate::git_state::truncate_diff_cleanly(&snap.diff_hunks, max_diff_chars);
         }
-        handoff_md = render_handoff_markdown(raw, &state);
-        handoff_tokens = estimate_tokens(&handoff_md);
+        if !fits {
+            handoff_md = render_handoff_markdown(raw, &state);
+            handoff_tokens = estimate_tokens(&handoff_md);
+        }
     }
 
     // Step 3c: If an extreme multi-hour session (e.g. 1,400 turns, 60 modified files, 10 huge errors)
@@ -757,7 +766,33 @@ pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> 
     }
 
     render_where_it_stopped(bundle, &mut md);
+    render_git_section(state, &mut md);
+    md
+}
 
+/// Header used when the whole session fits the budget: who/where, plus the live dirty diff.
+pub fn render_slim_header(bundle: &RelayBundle, state: &ExtractedState) -> String {
+    let mut md = String::with_capacity(1024);
+    md.push_str("# [RELAY HANDOFF] Session Checkpoint\n\n");
+    md.push_str(&format!(
+        "- **Source Harness:** {} (`{}`)\n- **Session ID:** `{}`\n- **Workspace:** `{}`\n",
+        bundle.source_harness.display_name(),
+        bundle.source_harness.slug(),
+        bundle.session_id,
+        bundle.cwd.display()
+    ));
+    if let Some(b) = bundle.git_branch.as_ref().or_else(|| state.git_snapshot.as_ref().and_then(|g| g.branch.as_ref())) {
+        md.push_str(&format!("- **Git Branch:** `{}`\n", b));
+    }
+    if let Some(ref m) = bundle.model {
+        md.push_str(&format!("- **Previous Model:** `{}`\n", m));
+    }
+    md.push_str("\nThe whole session fits the token budget, so it follows unchanged (only hidden reasoning was removed). Continue from its last turn.\n");
+    render_git_section(state, &mut md);
+    md
+}
+
+fn render_git_section(state: &ExtractedState, md: &mut String) {
     if let Some(ref snap) = state.git_snapshot {
         if snap.is_dirty {
             md.push_str("\n## Dirty Working Tree (git diff)\n");
@@ -789,8 +824,6 @@ pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> 
             }
         }
     }
-
-    md
 }
 
 // ---------------------------------------------------------------------------

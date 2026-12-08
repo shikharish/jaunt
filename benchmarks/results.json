@@ -1,12 +1,12 @@
 {
   "fork_benchmark": {
-    "dirty_worktree_max_ms": 69.46,
-    "dirty_worktree_median_ms": 68.76,
-    "dirty_worktree_min_ms": 64.43,
+    "dirty_worktree_max_ms": 77.69,
+    "dirty_worktree_median_ms": 76.47,
+    "dirty_worktree_min_ms": 68.18,
     "runs": 5,
     "target_met": true
   },
-  "generated_at": "2026-12-07T23:52:46.189507+00:00",
+  "generated_at": "2026-12-08T10:21:56.284972+00:00",
   "machine": "macos-aarch64",
   "targets": {
     "10mb_pipeline_ms_max": 150.0,
@@ -17,34 +17,9 @@
   "transcript_benchmarks": [
     {
       "budget_tokens": 6000,
-      "cli_e2e_ms_median": 9.67,
-      "compact_ms_median": 5.99,
-      "compacted_tokens": 1237,
-      "critical_state_retention": {
-        "decisions": true,
-        "dirty_git_diff": true,
-        "failing_stderr": true,
-        "goal": true,
-        "modified_files": true,
-        "open_todos": true,
-        "passed": true,
-        "score": "6/6"
-      },
-      "emit_ms_median": 0.16,
-      "input_bytes": 140140,
-      "original_tokens": 39572,
-      "parse_ms_median": 0.12,
-      "pipeline_ms_median": 6.27,
-      "reduction_pct": 96.87,
-      "runs": 5,
-      "throughput_mb_per_sec": 21.32,
-      "workload": "120KB_midbug"
-    },
-    {
-      "budget_tokens": 12000,
-      "cli_e2e_ms_median": 9.32,
-      "compact_ms_median": 5.4,
-      "compacted_tokens": 2816,
+      "cli_e2e_ms_median": 8.56,
+      "compact_ms_median": 5.52,
+      "compacted_tokens": 5951,
       "critical_state_retention": {
         "decisions": true,
         "dirty_git_diff": true,
@@ -56,20 +31,45 @@
         "score": "6/6"
       },
       "emit_ms_median": 0.19,
+      "input_bytes": 140140,
+      "original_tokens": 39572,
+      "parse_ms_median": 0.11,
+      "pipeline_ms_median": 5.83,
+      "reduction_pct": 84.96,
+      "runs": 5,
+      "throughput_mb_per_sec": 22.92,
+      "workload": "120KB_midbug"
+    },
+    {
+      "budget_tokens": 12000,
+      "cli_e2e_ms_median": 10.14,
+      "compact_ms_median": 5.76,
+      "compacted_tokens": 11700,
+      "critical_state_retention": {
+        "decisions": true,
+        "dirty_git_diff": true,
+        "failing_stderr": true,
+        "goal": true,
+        "modified_files": true,
+        "open_todos": true,
+        "passed": true,
+        "score": "6/6"
+      },
+      "emit_ms_median": 0.27,
       "input_bytes": 1080393,
       "original_tokens": 307812,
-      "parse_ms_median": 0.61,
-      "pipeline_ms_median": 6.22,
-      "reduction_pct": 99.09,
+      "parse_ms_median": 0.72,
+      "pipeline_ms_median": 6.7,
+      "reduction_pct": 96.2,
       "runs": 5,
-      "throughput_mb_per_sec": 165.65,
+      "throughput_mb_per_sec": 153.78,
       "workload": "1MB"
     },
     {
       "budget_tokens": 12000,
-      "cli_e2e_ms_median": 20.04,
-      "compact_ms_median": 9.51,
-      "compacted_tokens": 11949,
+      "cli_e2e_ms_median": 21.89,
+      "compact_ms_median": 9.87,
+      "compacted_tokens": 11284,
       "critical_state_retention": {
         "decisions": true,
         "dirty_git_diff": true,
@@ -80,21 +80,21 @@
         "passed": true,
         "score": "6/6"
       },
-      "emit_ms_median": 0.55,
+      "emit_ms_median": 0.46,
       "input_bytes": 10519135,
       "original_tokens": 2999792,
-      "parse_ms_median": 3.05,
-      "pipeline_ms_median": 13.07,
-      "reduction_pct": 99.6,
+      "parse_ms_median": 3.04,
+      "pipeline_ms_median": 13.28,
+      "reduction_pct": 99.62,
       "runs": 5,
-      "throughput_mb_per_sec": 767.55,
+      "throughput_mb_per_sec": 755.41,
       "workload": "10MB"
     },
     {
       "budget_tokens": 12000,
-      "cli_e2e_ms_median": 61.8,
-      "compact_ms_median": 23.38,
-      "compacted_tokens": 11949,
+      "cli_e2e_ms_median": 65.19,
+      "compact_ms_median": 24.86,
+      "compacted_tokens": 11284,
       "critical_state_retention": {
         "decisions": true,
         "dirty_git_diff": true,
@@ -105,14 +105,14 @@
         "passed": true,
         "score": "6/6"
       },
-      "emit_ms_median": 0.58,
+      "emit_ms_median": 0.48,
       "input_bytes": 52445823,
       "original_tokens": 14955632,
-      "parse_ms_median": 13.15,
-      "pipeline_ms_median": 37.05,
+      "parse_ms_median": 13.39,
+      "pipeline_ms_median": 38.53,
       "reduction_pct": 99.92,
       "runs": 3,
-      "throughput_mb_per_sec": 1349.97,
+      "throughput_mb_per_sec": 1298.11,
       "workload": "50MB"
     }
   ]

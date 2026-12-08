@@ -5,25 +5,15 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub fn write_markdown(
-    bundle: &RelayBundle,
-    new_session_id: &str,
-    out_override: Option<&Path>,
-) -> Result<EmitResult> {
-    let out_path = match out_override {
-        Some(p) => p.to_path_buf(),
-        None => PathBuf::from(format!(".relay/handoff-{}.md", &new_session_id[..8])),
-    };
-
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
-        }
-    }
-
-    let mut md = render_handoff_markdown(bundle, &bundle.state);
-    // Append recent active turn tail for full context
+/// The complete text handoff: the header relay computed during compaction (full or slim) followed
+/// by the kept turns, with each tool call's command and each tool result.
+pub fn render_full_markdown(bundle: &RelayBundle) -> String {
+    let mut md = bundle
+        .turns
+        .first()
+        .filter(|t| crate::compact::is_relay_handoff_text(&t.text))
+        .map(|t| t.text.clone())
+        .unwrap_or_else(|| render_handoff_markdown(bundle, &bundle.state));
     let tail: Vec<_> = bundle
         .turns
         .iter()
@@ -60,6 +50,27 @@ pub fn write_markdown(
             }
         }
     }
+    md
+}
+
+pub fn write_markdown(
+    bundle: &RelayBundle,
+    new_session_id: &str,
+    out_override: Option<&Path>,
+) -> Result<EmitResult> {
+    let out_path = match out_override {
+        Some(p) => p.to_path_buf(),
+        None => PathBuf::from(format!(".relay/handoff-{}.md", &new_session_id[..8])),
+    };
+
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
+        }
+    }
+
+    let md = render_full_markdown(bundle);
 
     fs::write(&out_path, md.as_bytes())
         .with_context(|| format!("failed to write '{}'", out_path.display()))?;
