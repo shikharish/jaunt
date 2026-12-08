@@ -1,5 +1,5 @@
 use crate::ir::{
-    Harness, RelayBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
+    Harness, JauntBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
     estimate_json_tokens,
 };
 use crate::parsers::{
@@ -45,7 +45,7 @@ fn parse_line(line: &[u8]) -> Option<AgyRecord> {
         .map(str::to_string);
 
     match step_type {
-        "RELAY_META" => Some(AgyRecord::Meta {
+        "JAUNT_META" | "RELAY_META" => Some(AgyRecord::Meta {
             session_id: obj
                 .get("conversation_id")
                 .or_else(|| obj.get("session_id"))
@@ -273,7 +273,7 @@ fn parse_line(line: &[u8]) -> Option<AgyRecord> {
     }
 }
 
-pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
+pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
     let (records, warnings) = parse_jsonl_records(bytes, parse_line);
 
     // Derive conversation UUID from `.../brain/<conv-id>/.system_generated/logs/transcript.jsonl`
@@ -291,7 +291,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
         })
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    let mut bundle = RelayBundle::new(Harness::Antigravity, default_id, PathBuf::new());
+    let mut bundle = JauntBundle::new(Harness::Antigravity, default_id, PathBuf::new());
     bundle.parse_warnings = warnings;
 
     // Track pending tool calls so sequential GENERIC steps inherit exact tool_name/call_id
@@ -394,7 +394,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
 }
 
 pub fn write(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     new_session_id: &str,
     out_override: Option<&Path>,
     roots: &HarnessRoots,
@@ -405,7 +405,7 @@ pub fn write(
             let base = roots
                 .agy_brain_dir
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(".relay/sessions/agy"));
+                .unwrap_or_else(|| PathBuf::from(".jaunt/sessions/agy"));
             base.join(new_session_id)
                 .join(".system_generated/logs/transcript.jsonl")
         }
@@ -420,7 +420,7 @@ pub fn write(
     let handoff_path = out_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join("relay-handoff.md");
+        .join("jaunt-handoff.md");
     let handoff_text = crate::parsers::export::render_full_markdown(bundle);
     let _ = fs::write(&handoff_path, &handoff_text);
 
@@ -442,8 +442,8 @@ pub fn write(
     // Header metadata line preserving cwd, branch, model, conversation_id cleanly
     write_obj(&json!({
         "step_index": step_index,
-        "source": "relay",
-        "type": "RELAY_META",
+        "source": "jaunt",
+        "type": "JAUNT_META",
         "status": "DONE",
         "created_at": now_iso,
         "conversation_id": new_session_id,
@@ -541,7 +541,7 @@ pub fn write(
         output_path: out_path,
         bytes_written,
         // Antigravity keeps conversations as protobuf rows in SQLite (`conversations/<id>.db`) and
-        // `agy --resume` only accepts ids from there, so relay cannot create a resumable native
+        // `agy --resume` only accepts ids from there, so jaunt cannot create a resumable native
         // conversation. The honest path: start a new agy conversation seeded with the handoff.
         resume_command: format!("agy -i \"$(cat '{}')\"", handoff_str.replace('\'', "'\\''")),
         launch_binary: Some(bin.to_string()),

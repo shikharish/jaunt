@@ -1,5 +1,5 @@
 use crate::fork::{ApplyReport, CleanupReport, CompareReport, ForkManifest};
-use crate::ir::{Harness, RelayBundle};
+use crate::ir::{Harness, JauntBundle};
 use crate::parsers::{DiscoveredSession, EmitResult, HarnessRoots, is_binary_installed};
 use owo_colors::OwoColorize;
 use std::io::IsTerminal;
@@ -36,7 +36,7 @@ pub fn fmt_bytes(b: u64) -> String {
 }
 
 pub fn print_inspect(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     projected_compacted_tokens: Option<(usize, f64, usize)>,
 ) {
     let color = use_color();
@@ -45,14 +45,14 @@ pub fn print_inspect(
     if color {
         println!(
             "{}  {}  {}  {}",
-            "RELAY INSPECT".bold().cyan(),
+            "JAUNT INSPECT".bold().cyan(),
             bundle.source_harness.display_name().bold(),
             format!("({})", bundle.session_id).dimmed(),
             format!("{} turns", bundle.turns.len()).yellow()
         );
     } else {
         println!(
-            "RELAY INSPECT  {}  ({})  {} turns",
+            "JAUNT INSPECT  {}  ({})  {} turns",
             bundle.source_harness.display_name(),
             bundle.session_id,
             bundle.turns.len()
@@ -173,19 +173,19 @@ pub fn print_inspect(
     }
 }
 
-pub fn print_teleport_result(bundle: &RelayBundle, emit: &EmitResult, elapsed_ms: u128) {
+pub fn print_handoff_result(bundle: &JauntBundle, emit: &EmitResult, elapsed_ms: u128) {
     let color = use_color();
     if color {
         println!(
             "{}  {} -> {}  ({}ms)",
-            "RELAY HANDOFF".bold().green(),
+            "JAUNT HANDOFF".bold().green(),
             bundle.source_harness.display_name().bold(),
             emit.target.bold().cyan(),
             elapsed_ms
         );
     } else {
         println!(
-            "RELAY HANDOFF  {} -> {}  ({}ms)",
+            "JAUNT HANDOFF  {} -> {}  ({}ms)",
             bundle.source_harness.display_name(),
             emit.target,
             elapsed_ms
@@ -267,12 +267,12 @@ pub fn print_fork_manifest(m: &ForkManifest) {
     if color {
         println!(
             "{}  id={}  ({}ms)",
-            "RELAY FORK READY".bold().green(),
+            "JAUNT FORK READY".bold().green(),
             m.fork_id.cyan(),
             m.elapsed_ms
         );
     } else {
-        println!("RELAY FORK READY  id={}  ({}ms)", m.fork_id, m.elapsed_ms);
+        println!("JAUNT FORK READY  id={}  ({}ms)", m.fork_id, m.elapsed_ms);
     }
 
     let dirty_summary = if m.dirty_checkpoint {
@@ -323,7 +323,7 @@ pub fn print_fork_manifest(m: &ForkManifest) {
 
     println!();
     println!(
-        "  NEXT: run `relay compare {} --test-cmd \"<your tests>\"` to race & merge the winner",
+        "  NEXT: run `jaunt compare {} --test-cmd \"<your tests>\"` to score & apply the winner",
         m.fork_id
     );
 }
@@ -333,11 +333,11 @@ pub fn print_compare_report(r: &CompareReport) {
     if color {
         println!(
             "{}  fork={}",
-            "RELAY COMPARE".bold().cyan(),
+            "JAUNT COMPARE".bold().cyan(),
             r.fork_id.yellow()
         );
     } else {
-        println!("RELAY COMPARE  fork={}", r.fork_id);
+        println!("JAUNT COMPARE  fork={}", r.fork_id);
     }
     println!();
 
@@ -415,7 +415,7 @@ pub fn print_compare_report(r: &CompareReport) {
         } else {
             println!("{}", line);
         }
-        println!("  APPLY: relay compare {} --apply {}", r.fork_id, w);
+        println!("  APPLY: jaunt compare {} --apply {}", r.fork_id, w);
     } else {
         println!("  SUMMARY: {}", r.reason);
     }
@@ -484,9 +484,9 @@ pub fn print_session_list(sessions: &[DiscoveredSession]) {
 pub fn print_doctor(roots: &HarnessRoots) {
     let color = use_color();
     if color {
-        println!("{}", "RELAY DOCTOR".bold().cyan());
+        println!("{}", "JAUNT DOCTOR".bold().cyan());
     } else {
-        println!("RELAY DOCTOR");
+        println!("JAUNT DOCTOR");
     }
 
     let git_ver = std::process::Command::new("git")
@@ -500,7 +500,7 @@ pub fn print_doctor(roots: &HarnessRoots) {
     println!();
     println!(
         "  {:<18} {:<11} {:<10} SESSION DIRECTORY",
-        "HARNESS", "CLI", "STORE"
+        "TOOL", "CLI", "STORE"
     );
     println!("  {}", "-".repeat(80));
     for h in Harness::ALL {
@@ -518,18 +518,22 @@ pub fn print_doctor(roots: &HarnessRoots) {
             dir_str
         );
     }
+    println!();
+    println!(
+        "  Next: run `jaunt list` in a repo, or `jaunt to <claude|codex|pi|opencode|agy>` to move its newest session."
+    );
 }
 
-pub fn print_watch_tick(bundle: &RelayBundle, warn_tokens: usize, projected_reduction_pct: f64) {
+pub fn print_watch_tick(bundle: &JauntBundle, warn_tokens: usize, projected_reduction_pct: f64) {
     let total = bundle.stats.total.max(1);
     let tool_pct = (bundle.stats.tool_outputs as f64 / total as f64) * 100.0;
     let status = if bundle.stats.total >= warn_tokens {
-        "HIGH BLOAT — RUN `relay to <target>`!"
+        "HIGH BLOAT — RUN `jaunt to <target>`!"
     } else {
         "healthy"
     };
     println!(
-        "[{}] {} | {} turns | {} tok (tool outputs {:.0}%) | est. -{:.0}% after relay | {}",
+        "[{}] {} | {} turns | {} tok (tool outputs {:.0}%) | est. -{:.0}% after jaunt | {}",
         chrono::Local::now().format("%H:%M:%S"),
         bundle.source_harness.slug(),
         bundle.turns.len(),

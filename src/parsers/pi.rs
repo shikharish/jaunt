@@ -1,5 +1,5 @@
 use crate::ir::{
-    Harness, RelayBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
+    Harness, JauntBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
     estimate_json_tokens,
 };
 use crate::parsers::{
@@ -240,7 +240,7 @@ fn extract_pi_text(val: Option<&Value>) -> String {
     }
 }
 
-pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
+pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
     let (records, warnings) = parse_jsonl_records(bytes, parse_line);
 
     let default_id = source_path
@@ -248,7 +248,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    let mut bundle = RelayBundle::new(Harness::Pi, default_id, PathBuf::new());
+    let mut bundle = JauntBundle::new(Harness::Pi, default_id, PathBuf::new());
     bundle.parse_warnings = warnings;
 
     for rec in records.into_iter().flatten() {
@@ -322,7 +322,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
 }
 
 pub fn write(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     new_session_id: &str,
     out_override: Option<&Path>,
     roots: &HarnessRoots,
@@ -334,9 +334,9 @@ pub fn write(
             let base = roots
                 .pi_sessions_dir
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(".relay/sessions/pi"));
+                .unwrap_or_else(|| PathBuf::from(".jaunt/sessions/pi"));
             let proj_slug = if bundle.cwd.as_os_str().is_empty() {
-                "--relay--".to_string()
+                "--jaunt--".to_string()
             } else {
                 encode_pi_project_dir(&bundle.cwd)
             };

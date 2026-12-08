@@ -1,5 +1,8 @@
 /target
+/.jaunt
 /.relay
 /.agent-notes
+__pycache__/
+*.pyc
 *.swp
 .DS_Store

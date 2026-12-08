@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-08T17:24:57+0530",
+  "generated_at": "2026-12-08T18:05:33+0530",
   "machine": "darwin-arm64",
   "budget_tokens": 8000,
   "facts_checked": [
@@ -18,22 +18,22 @@
   "results": [
     {
       "target": "claude",
-      "harness_binary": "/Users/shikhar/work/relay/.agent-notes/harnesses/node_modules/.bin/claude",
+      "harness_binary": "claude",
       "harness_version": "2.1.337 (Claude Code)",
-      "relay_ms": 8,
+      "jaunt_ms": 7,
       "compaction": {
         "original_tokens": 55519,
         "compacted_tokens": 7925,
         "reduction_pct": 85.7256074497019
       },
-      "written": "$HOME/.claude/projects/-private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-lgp0hmr5-hyper-router/7a677561-0b87-4d06-b2c2-928c4aa3a5ed.jsonl",
-      "resume_command": "claude --resume 7a677561-0b87-4d06-b2c2-928c4aa3a5ed",
+      "written": "$HOME/.claude/projects/-private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router/b6ef7c64-52f2-4bc9-af04-1f4464f34c68.jsonl",
+      "resume_command": "claude --resume b6ef7c64-52f2-4bc9-af04-1f4464f34c68",
       "steps": [
         {
-          "cmd": "claude -p What exact compiler error are we fixing, in which file, and what is the next step? --resume 7a677561-0b87-4d06-b2c2-928c4aa3a5ed --model sonnet",
+          "cmd": "claude -p What exact compiler error are we fixing, in which file, and what is the next step? --resume b6ef7c64-52f2-4bc9-af04-1f4464f34c68 --model sonnet",
           "exit": 0,
-          "ms": 555,
-          "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
+          "ms": 435,
+          "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
           "stderr_tail": ""
         }
       ],
@@ -57,23 +57,23 @@
     },
     {
       "target": "codex",
-      "harness_binary": "/Users/shikhar/work/relay/.agent-notes/harnesses/node_modules/.bin/codex",
+      "harness_binary": "codex",
       "harness_version": "codex-cli 0.174.0",
-      "relay_ms": 9,
+      "jaunt_ms": 21,
       "compaction": {
         "original_tokens": 55519,
         "compacted_tokens": 7925,
         "reduction_pct": 85.7256074497019
       },
-      "written": "$HOME/.codex/sessions/2026/12/08/rollout-2026-12-08T11-54-48-142f9008-64e4-4445-988b-73b4d87ec594.jsonl",
-      "resume_command": "codex resume 142f9008-64e4-4445-988b-73b4d87ec594",
+      "written": "$HOME/.codex/sessions/2026/12/08/rollout-2026-12-08T12-35-22-4312c98c-fcfd-40db-88a6-06b630997ea3.jsonl",
+      "resume_command": "codex resume 4312c98c-fcfd-40db-88a6-06b630997ea3",
       "steps": [
         {
-          "cmd": "codex exec resume 142f9008-64e4-4445-988b-73b4d87ec594 What exact compiler error are we fixing, in which file, and what is the next step?",
+          "cmd": "codex exec resume 4312c98c-fcfd-40db-88a6-06b630997ea3 What exact compiler error are we fixing, in which file, and what is the next step?",
           "exit": 0,
-          "ms": 587,
-          "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
-          "stderr_tail": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\nOpenAI Codex v0.174.0\n--------\nworkdir: /private/var/folders/66/3w1lhzx11rz_9y99yfh5cyz00000gn/T/relay-load-lgp0hmr5/hyper-router\nmodel: mock-model\nprovider: mock\napproval: on-request\nsandbox: read-only\nreasoning effort: none\nreasoning summaries: none\nsession id: 142f9008-64e4-4445-988b-73b4d87ec594\n--------\nuser\nWhat exact compiler error are we fixing, in which file, and what is the next step?\nwarning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\ncodex\nRELAY_MOCK_REPLY_OK\ntokens used\n105\n"
+          "ms": 2423,
+          "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
+          "stderr_tail": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\nOpenAI Codex v0.174.0\n--------\nworkdir: /private/var/folders/66/3w1lhzx11rz_9y99yfh5cyz00000gn/T/jaunt-load-vr_5eb4z/hyper-router\nmodel: mock-model\nprovider: mock\napproval: on-request\nsandbox: read-only\nreasoning effort: none\nreasoning summaries: none\nsession id: 4312c98c-fcfd-40db-88a6-06b630997ea3\n--------\nuser\nWhat exact compiler error are we fixing, in which file, and what is the next step?\nwarning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\ncodex\nJAUNT_MOCK_REPLY_OK\ntokens used\n105\n"
         }
       ],
       "model_requests": 1,
@@ -96,29 +96,29 @@
     },
     {
       "target": "opencode",
-      "harness_binary": "/Users/shikhar/work/relay/.agent-notes/harnesses/node_modules/.bin/opencode",
+      "harness_binary": "opencode",
       "harness_version": "1.19.6",
-      "relay_ms": 22,
+      "jaunt_ms": 17,
       "compaction": {
         "original_tokens": 55519,
         "compacted_tokens": 7925,
         "reduction_pct": 85.7256074497019
       },
-      "written": "$HOME/.local/share/opencode/storage/relay-imports/ses_daa7e5cd8ffesPIu2JAEeUta5K.json",
-      "resume_command": "opencode import '$HOME/.local/share/opencode/storage/relay-imports/ses_daa7e5cd8ffesPIu2JAEeUta5K.json' && opencode -s ses_daa7e5cd8ffesPIu2JAEeUta5K",
+      "written": "$HOME/.local/share/opencode/storage/jaunt-imports/ses_daa592fb2ffeqaGu4GAJKfItFW.json",
+      "resume_command": "opencode import '$HOME/.local/share/opencode/storage/jaunt-imports/ses_daa592fb2ffeqaGu4GAJKfItFW.json' && opencode -s ses_daa592fb2ffeqaGu4GAJKfItFW",
       "steps": [
         {
-          "cmd": "opencode import $HOME/.local/share/opencode/storage/relay-imports/ses_daa7e5cd8ffesPIu2JAEeUta5K.json",
+          "cmd": "opencode import $HOME/.local/share/opencode/storage/jaunt-imports/ses_daa592fb2ffeqaGu4GAJKfItFW.json",
           "exit": 0,
-          "ms": 526,
-          "stdout_tail": "Imported session: ses_daa7e5cd8ffesPIu2JAEeUta5K\n",
+          "ms": 411,
+          "stdout_tail": "Imported session: ses_daa592fb2ffeqaGu4GAJKfItFW\n",
           "stderr_tail": ""
         },
         {
-          "cmd": "opencode run -s ses_daa7e5cd8ffesPIu2JAEeUta5K What exact compiler error are we fixing, in which file, and what is the next step?",
+          "cmd": "opencode run -s ses_daa592fb2ffeqaGu4GAJKfItFW What exact compiler error are we fixing, in which file, and what is the next step?",
           "exit": 0,
-          "ms": 1339,
-          "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
+          "ms": 990,
+          "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
           "stderr_tail": "\u001b[0m\n> build \u00b7 claude-sonnet-5-5\n\u001b[0m\n"
         }
       ],
@@ -142,22 +142,22 @@
     },
     {
       "target": "pi",
-      "harness_binary": "/Users/shikhar/.local/bin/pi",
+      "harness_binary": "pi",
       "harness_version": "1.8.0",
-      "relay_ms": 7,
+      "jaunt_ms": 6,
       "compaction": {
         "original_tokens": 55519,
         "compacted_tokens": 7925,
         "reduction_pct": 85.7256074497019
       },
-      "written": "$HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-lgp0hmr5-hyper-router--/2026-12-08T11-54-51-123Z_59718de6-afcc-43b7-800b-cbae04253306.jsonl",
-      "resume_command": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-lgp0hmr5-hyper-router--/2026-12-08T11-54-51-123Z_59718de6-afcc-43b7-800b-cbae04253306.jsonl",
+      "written": "$HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router--/2026-12-08T12-35-27-025Z_345accf6-ffd3-4708-b1d9-29664efa90f7.jsonl",
+      "resume_command": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router--/2026-12-08T12-35-27-025Z_345accf6-ffd3-4708-b1d9-29664efa90f7.jsonl",
       "steps": [
         {
-          "cmd": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-relay-load-lgp0hmr5-hyper-router--/2026-12-08T11-54-51-123Z_59718de6-afcc-43b7-800b-cbae04253306.jsonl -p What exact compiler error are we fixing, in which file, and what is the next step? --provider mock --model mock-model --offline -ne -ns -nc -np --no-mcp -na",
+          "cmd": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router--/2026-12-08T12-35-27-025Z_345accf6-ffd3-4708-b1d9-29664efa90f7.jsonl -p What exact compiler error are we fixing, in which file, and what is the next step? --provider mock --model mock-model --offline -ne -ns -nc -np --no-mcp -na",
           "exit": 0,
-          "ms": 213,
-          "stdout_tail": "RELAY_MOCK_REPLY_OK\n",
+          "ms": 162,
+          "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
           "stderr_tail": ""
         }
       ],
@@ -181,14 +181,14 @@
         "still_running_after_s": 6.0,
         "exit_code": null,
         "crash_marker_found": false,
-        "screen_bytes": 7013
+        "screen_bytes": 7351
       },
       "pass": true
     },
     {
       "target": "agy",
       "mode": "handoff prompt (no native resume)",
-      "resume_command": "agy -i \"$(cat '$HOME/brain/0581d16c-7fef-425e-ab84-3e53cafee378/.system_generated/logs/relay-handoff.md')\"",
+      "resume_command": "agy -i \"$(cat '$HOME/brain/31069e38-4dfc-4ab9-b51d-3c30e9ef3a49/.system_generated/logs/jaunt-handoff.md')\"",
       "facts_in_handoff": {
         "user goal": true,
         "modified file": true,

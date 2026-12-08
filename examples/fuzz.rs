@@ -1,4 +1,4 @@
-//! Robustness harness for relay's parsers, compactor and writers.
+//! Robustness harness for jaunt's parsers, compactor and writers.
 //!
 //! fuzz mode   : mutate seed sessions (truncation, byte flips, invalid UTF-8, line edits, JSON type
 //!               changes, huge lines, mixed formats, ...) and feed them to every parser. On each
@@ -10,9 +10,9 @@
 //!
 //!   cargo run --release --example fuzz -- fuzz <seed_dir> <cases> <rng_seed> <out.json>
 //!   cargo run --release --example fuzz -- corpus <list.txt> <out.json>
-use relay::compact::{CompactOptions, compact_bundle};
-use relay::ir::{ExportTarget, Harness, RelayBundle};
-use relay::parsers::{HarnessRoots, emit_session, parse_session_bytes, parse_session_file};
+use jaunt::compact::{CompactOptions, compact_bundle};
+use jaunt::ir::{ExportTarget, Harness, JauntBundle};
+use jaunt::parsers::{HarnessRoots, emit_session, parse_session_bytes, parse_session_file};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::panic::{self, AssertUnwindSafe};
@@ -302,7 +302,7 @@ fn guard<T>(stats: &mut Stats, stage: &str, f: impl FnOnce() -> T) -> Option<T> 
     }
 }
 
-fn pairing(b: &RelayBundle, stats: &mut Stats) {
+fn pairing(b: &JauntBundle, stats: &mut Stats) {
     let calls: HashSet<&str> = b
         .turns
         .iter()
@@ -331,7 +331,7 @@ fn pairing(b: &RelayBundle, stats: &mut Stats) {
 }
 
 fn check_bundle(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     rng: &mut Rng,
     tmp: &Path,
     roots: &HarnessRoots,
@@ -405,7 +405,7 @@ fn fuzz(seed_dir: &Path, cases: u64, rng_seed: u64, out: &Path) {
         }
     }
     assert!(!seeds.is_empty(), "no seeds");
-    let tmp = std::env::temp_dir().join(format!("relay-fuzz-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("jaunt-fuzz-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let roots = HarnessRoots::from_env_and_home();
     let mut rng = Rng(rng_seed.max(1));
@@ -453,7 +453,7 @@ fn fuzz(seed_dir: &Path, cases: u64, rng_seed: u64, out: &Path) {
 }
 
 // ------------------------------------------------------------------------------------------ corpus
-fn flatten(b: &RelayBundle) -> String {
+fn flatten(b: &JauntBundle) -> String {
     let mut s = String::new();
     for t in &b.turns {
         s.push_str(&t.text);
@@ -486,7 +486,7 @@ fn corpus(list: &Path, out: &Path) {
         .filter(|l| !l.is_empty())
         .map(PathBuf::from)
         .collect();
-    let tmp = std::env::temp_dir().join(format!("relay-corpus-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("jaunt-corpus-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let roots = HarnessRoots::from_env_and_home();
     let mut stats = Stats::default();

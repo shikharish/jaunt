@@ -1,5 +1,5 @@
 use crate::ir::{
-    Harness, RelayBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
+    Harness, JauntBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
     estimate_json_tokens,
 };
 use crate::parsers::{
@@ -219,7 +219,7 @@ fn extract_claude_tool_content(val: Option<&Value>) -> String {
     }
 }
 
-pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
+pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
     let (records, warnings) = parse_jsonl_records(bytes, parse_line);
 
     let default_id = source_path
@@ -227,7 +227,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    let mut bundle = RelayBundle::new(Harness::ClaudeCode, default_id, PathBuf::new());
+    let mut bundle = JauntBundle::new(Harness::ClaudeCode, default_id, PathBuf::new());
     bundle.parse_warnings = warnings;
 
     let mut call_meta: HashMap<String, (String, ToolKind)> = HashMap::new();
@@ -309,7 +309,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
 }
 
 pub fn write(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     new_session_id: &str,
     out_override: Option<&Path>,
     roots: &HarnessRoots,
@@ -320,9 +320,9 @@ pub fn write(
             let base = roots
                 .claude_projects_dir
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(".relay/sessions/claude"));
+                .unwrap_or_else(|| PathBuf::from(".jaunt/sessions/claude"));
             let proj_slug = if bundle.cwd.as_os_str().is_empty() {
-                "relay-session".to_string()
+                "jaunt-session".to_string()
             } else {
                 encode_claude_project_dir(&bundle.cwd)
             };
@@ -352,7 +352,7 @@ pub fn write(
         let record = match turn.role {
             Role::System => json!({
                 "type": "system",
-                "subtype": "relay_context",
+                "subtype": "jaunt_context",
                 "uuid": uuid,
                 "parentUuid": prev_uuid,
                 "sessionId": new_session_id,
@@ -424,7 +424,7 @@ pub fn write(
             Role::Assistant => {
                 let mut blocks: Vec<Value> = Vec::new();
                 // No `thinking` blocks: the Anthropic API rejects thinking without the signature it issued,
-                // and relay cannot produce one. Reasoning from the old session is left out.
+                // and jaunt cannot produce one. Reasoning from the old session is left out.
                 if !turn.text.trim().is_empty() {
                     blocks.push(json!({ "type": "text", "text": turn.text }));
                 }

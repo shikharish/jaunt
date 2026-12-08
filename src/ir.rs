@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-pub const RELAY_SCHEMA_VERSION: u32 = 1;
+pub const JAUNT_SCHEMA_VERSION: u32 = 1;
 
 /// Supported coding-agent harnesses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -89,7 +89,7 @@ impl FromStr for Harness {
     }
 }
 
-/// Target format for `relay to <target>`.
+/// Target format for `jaunt to <target>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportTarget {
     Harness(Harness),
@@ -102,7 +102,7 @@ impl ExportTarget {
         match self {
             ExportTarget::Harness(h) => h.display_name(),
             ExportTarget::Markdown => "Markdown Handoff",
-            ExportTarget::Json => "RelayBundle JSON",
+            ExportTarget::Json => "JauntBundle JSON",
         }
     }
 
@@ -402,7 +402,7 @@ pub struct CompactionReport {
 
 /// Canonical Intermediate Representation for any coding-agent session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RelayBundle {
+pub struct JauntBundle {
     pub schema_version: u32,
     pub source_harness: Harness,
     pub session_id: String,
@@ -429,10 +429,10 @@ pub struct RelayBundle {
     pub compaction: Option<CompactionReport>,
 }
 
-impl RelayBundle {
+impl JauntBundle {
     pub fn new(source_harness: Harness, session_id: String, cwd: PathBuf) -> Self {
         Self {
-            schema_version: RELAY_SCHEMA_VERSION,
+            schema_version: JAUNT_SCHEMA_VERSION,
             source_harness,
             session_id,
             source_path: None,
@@ -535,7 +535,7 @@ impl RelayBundle {
             + stats.tool_outputs
             + stats.system;
 
-        bloat.sort_by(|a, b| b.3.cmp(&a.3));
+        bloat.sort_by_key(|item| std::cmp::Reverse(item.3));
         bloat.truncate(8);
         let denom = stats.total.max(1) as f64;
         stats.top_bloat = bloat
@@ -562,12 +562,8 @@ static TOKEN_WEIGHT_LUT: [u8; 256] = {
         let b = i as u8;
         lut[i] = if b.is_ascii_alphanumeric() || b == b'_' || b == b' ' || b == b'\t' {
             1
-        } else if b == b'\n' || b == b'\r' {
-            2
-        } else if b.is_ascii_punctuation() {
-            2
         } else {
-            // Non-ASCII UTF-8 bytes
+            // Newlines, ASCII punctuation, and non-ASCII UTF-8 bytes
             2
         };
         i += 1;

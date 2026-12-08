@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run relay over every coding-agent session on this machine and report aggregate numbers only.
+"""Run jaunt over every coding-agent session on this machine and report aggregate numbers only.
 
 For each session file (Pi, Antigravity, Claude Code, Codex; OpenCode via `opencode://` ids) it runs
-`relay to markdown --dry-run --json --no-git` and records: parse success, parse warnings, original
+`jaunt to markdown --dry-run --json --no-git` and records: parse success, parse warnings, original
 and compacted tokens, whether the result stayed within the budget, and wall time. No session
 content is written anywhere; the output file holds counts and percentiles only.
 
@@ -19,7 +19,7 @@ import subprocess
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RELAY = str(ROOT / "target/release/relay")
+JAUNT = str(ROOT / "target/release/jaunt")
 H = os.path.expanduser("~")
 SOURCES = {
     "pi": f"{H}/.pi/agent/sessions/*/*.jsonl",
@@ -32,7 +32,7 @@ SOURCES = {
 def one(item, budget):
     harness, path = item
     t0 = time.perf_counter()
-    p = subprocess.run([RELAY, "to", "markdown", "--from", path, "--budget", str(budget), "--no-git",
+    p = subprocess.run([JAUNT, "to", "markdown", "--from", path, "--budget", str(budget), "--no-git",
                         "--dry-run", "--json"], capture_output=True, text=True, cwd="/tmp")
     ms = (time.perf_counter() - t0) * 1000
     if p.returncode != 0:

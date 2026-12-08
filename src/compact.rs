@@ -1,7 +1,7 @@
 use crate::git_state::capture_git_snapshot;
 use crate::ir::{
     CompactionReport, DecisionItem, ExtractedState, FailingCommand, FileEditEntry, FileLedgerEntry,
-    RelayBundle, Role, TodoItem, ToolCall, ToolKind, ToolResult, Turn, estimate_json_tokens,
+    JauntBundle, Role, TodoItem, ToolCall, ToolKind, ToolResult, Turn, estimate_json_tokens,
     estimate_tokens, preview_label,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -39,19 +39,21 @@ impl Default for CompactOptions {
     }
 }
 
-/// Extract structured critical state from a raw `RelayBundle` without mutating turns.
-/// This powers both `relay inspect` and Phase 1 of deterministic compaction.
+type ReadLedgerAcc = (Vec<(u32, u32)>, u32, usize);
+
+/// Extract structured critical state from a raw `JauntBundle` without mutating turns.
+/// This powers both `jaunt inspect` and Phase 1 of deterministic compaction.
 pub fn extract_state(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     attach_git_diff: bool,
     max_git_diff_bytes: usize,
 ) -> ExtractedState {
     let mut state = ExtractedState::default();
 
-    // If this bundle was itself parsed from a previous Relay handoff, seed state from it first
-    // so multi-hop teleportation (e.g. Claude -> Codex -> Pi) never loses prior critical state.
+    // If this bundle was itself parsed from a previous Jaunt handoff, seed state from it first
+    // so multi-hop moves (e.g. Claude -> Codex -> Pi) never lose prior critical state.
     seed_state_from_existing_handoffs(&bundle.turns, &mut state);
-    // Turns that relay copied in alongside the newest earlier handoff are OLDER than that handoff's
+    // Turns that jaunt copied in alongside the newest earlier handoff are OLDER than that handoff's
     // state (the header was written after them). Only turns after them may resolve a failure the
     // header recorded. The header says how many such turns follow it.
     let newer_than_header_from: usize = handoff_history_end(&bundle.turns);
@@ -65,7 +67,7 @@ pub fn extract_state(
     let mut call_index: HashMap<String, (String, ToolKind, String)> = HashMap::new();
 
     // Deduplicated ledgers
-    let mut read_map: BTreeMap<String, (Vec<(u32, u32)>, u32, usize)> = BTreeMap::new();
+    let mut read_map: BTreeMap<String, ReadLedgerAcc> = BTreeMap::new();
     for entry in state.files_read.drain(..) {
         read_map.insert(
             entry.path,
@@ -101,15 +103,13 @@ pub fn extract_state(
         // 1. User goals
         if turn.role == Role::User
             && !turn.text.trim().is_empty()
-            && !is_relay_handoff_text(&turn.text)
+            && !is_jaunt_handoff_text(&turn.text)
         {
             let trimmed = turn.text.trim();
             if state.original_goal.is_empty() && trimmed.len() >= 8 {
                 state.original_goal = clip_goal(trimmed, 1200);
             }
-            if is_substantive_goal(trimmed) {
-                state.current_goal = clip_goal(trimmed, 2000);
-            } else if state.current_goal.is_empty() {
+            if is_substantive_goal(trimmed) || state.current_goal.is_empty() {
                 state.current_goal = clip_goal(trimmed, 2000);
             }
         }
@@ -117,7 +117,7 @@ pub fn extract_state(
         // 2. Decisions & TODOs from user and assistant text (skip raw system prompts and handoff blocks)
         if matches!(turn.role, Role::User | Role::Assistant)
             && !turn.text.is_empty()
-            && !is_relay_handoff_text(&turn.text)
+            && !is_jaunt_handoff_text(&turn.text)
         {
             extract_decisions_from_text(
                 &turn.text,
@@ -318,9 +318,9 @@ pub fn extract_state(
     state
 }
 
-/// Perform deterministic, zero-LLM, token-budgeted compaction on a `RelayBundle`.
+/// Perform deterministic, zero-LLM, token-budgeted compaction on a `JauntBundle`.
 /// Zero-copy over discarded/folded tool outputs so 50MB transcripts compact in milliseconds!
-pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
+pub fn compact_bundle(raw: &JauntBundle, opts: &CompactOptions) -> JauntBundle {
     let original_tokens = if raw.stats.total > 0 || raw.turns.is_empty() {
         raw.stats.total
     } else {
@@ -360,16 +360,16 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     let last_handoff_idx = raw
         .turns
         .iter()
-        .rposition(|t| is_relay_handoff_text(&t.text));
+        .rposition(|t| is_jaunt_handoff_text(&t.text));
 
     for (idx, turn) in raw.turns.iter().enumerate() {
         if opts.drop_system_prompts && turn.role == Role::System {
             continue;
         }
-        // Skip previous relay handoff envelopes because we emit a fresh consolidated one, except when
+        // Skip previous jaunt handoff envelopes because we emit a fresh consolidated one, except when
         // the whole session fits: then the slim header has no state sections and the old header is
         // the only carrier of earlier state (multi-hop), so it stays.
-        if is_relay_handoff_text(&turn.text) && (!fits || Some(idx) != last_handoff_idx) {
+        if is_jaunt_handoff_text(&turn.text) && (!fits || Some(idx) != last_handoff_idx) {
             continue;
         }
 
@@ -513,7 +513,7 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         if state.files_read.len() > 24 {
             state
                 .files_read
-                .sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
+                .sort_by_key(|a| std::cmp::Reverse(a.last_turn));
             state.files_read.truncate(24);
             state.files_read.sort_by(|a, b| a.path.cmp(&b.path));
         }
@@ -544,7 +544,7 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         if state.files_edited.len() > 30 {
             state
                 .files_edited
-                .sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
+                .sort_by_key(|a| std::cmp::Reverse(a.last_turn));
             state.files_edited.truncate(30);
             state.files_edited.sort_by(|a, b| a.path.cmp(&b.path));
         }
@@ -604,7 +604,7 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         .map(|s| s.diff_hunks.len())
         .unwrap_or(0);
 
-    let mut out = RelayBundle {
+    let mut out = JauntBundle {
         schema_version: raw.schema_version,
         source_harness: raw.source_harness,
         session_id: raw.session_id.clone(),
@@ -658,11 +658,11 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
 
 /// Facts about the very end of the session, so the next agent knows exactly where work stopped:
 /// the latest user message, the last tool call and how it ended, and the agent's last words.
-fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
+fn render_where_it_stopped(bundle: &JauntBundle, md: &mut String) {
     let turns: Vec<&Turn> = bundle
         .turns
         .iter()
-        .filter(|t| !is_relay_handoff_text(&t.text))
+        .filter(|t| !is_jaunt_handoff_text(&t.text))
         .collect();
     if turns.is_empty() {
         return;
@@ -744,11 +744,11 @@ fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
     }
 }
 
-/// Render the canonical structured `[RELAY HANDOFF]` Markdown briefing.
-/// Used both as the first context turn in native target sessions and for `relay to markdown`.
-pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> String {
+/// Render the canonical structured `[JAUNT HANDOFF]` Markdown briefing.
+/// Used both as the first context turn in native target sessions and for `jaunt to markdown`.
+pub fn render_handoff_markdown(bundle: &JauntBundle, state: &ExtractedState) -> String {
     let mut md = String::with_capacity(4096);
-    md.push_str("# [RELAY HANDOFF] Session Checkpoint\n\n");
+    md.push_str("# [JAUNT HANDOFF] Session Checkpoint\n\n");
     md.push_str(&format!(
         "- **Source Harness:** {} (`{}`)\n",
         bundle.source_harness.display_name(),
@@ -849,9 +849,9 @@ pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> 
 }
 
 /// Header used when the whole session fits the budget: who/where, plus the live dirty diff.
-pub fn render_slim_header(bundle: &RelayBundle, state: &ExtractedState) -> String {
+pub fn render_slim_header(bundle: &JauntBundle, state: &ExtractedState) -> String {
     let mut md = String::with_capacity(1024);
-    md.push_str("# [RELAY HANDOFF] Session Checkpoint\n\n");
+    md.push_str("# [JAUNT HANDOFF] Session Checkpoint\n\n");
     md.push_str(&format!(
         "- **Source Harness:** {} (`{}`)\n- **Session ID:** `{}`\n- **Workspace:** `{}`\n",
         bundle.source_harness.display_name(),
@@ -915,7 +915,7 @@ fn render_git_section(state: &ExtractedState, md: &mut String) {
 /// Spend budget left after turn selection on detail that folding removed, newest first:
 /// folded (passing) tool outputs come back as head+tail clips, and shortened older assistant
 /// text comes back in full. Each item is capped so one huge output cannot take everything.
-fn expand_with_spare_budget(selected: &mut [Turn], raw: &RelayBundle, budget: usize) {
+fn expand_with_spare_budget(selected: &mut [Turn], raw: &JauntBundle, budget: usize) {
     const MAX_EXPAND_CHARS: usize = 4000;
     let mut used: usize = selected.iter().map(|t| t.estimated_tokens()).sum();
     if used + 50 >= budget {
@@ -1047,7 +1047,7 @@ fn repair_tool_pairs(turns: &mut Vec<Turn>) {
 /// Last line of defence for `--budget`: token estimates of clipped text can drift, so if the total
 /// is still over, drop the oldest kept turns (a tool call together with its results), then cut the
 /// header, until it fits. Keeps the header's kept-turns marker accurate.
-fn enforce_budget(out: &mut RelayBundle, budget: usize) {
+fn enforce_budget(out: &mut JauntBundle, budget: usize) {
     let mut rounds = 0;
     while out.stats.total > budget && rounds < 2000 {
         rounds += 1;
@@ -1209,36 +1209,39 @@ fn select_turns_within_budget(
     out
 }
 
-const KEPT_MARKER: &str = "<!-- relay-kept-turns: ";
+const KEPT_MARKER: &str = "<!-- jaunt-kept-turns: ";
+const LEGACY_KEPT_MARKER: &str = "<!-- relay-kept-turns: ";
 
-/// Index of the first turn that is newer than the newest relay handoff in `turns` (0 if none).
+/// Index of the first turn that is newer than the newest jaunt handoff in `turns` (0 if none).
 fn handoff_history_end(turns: &[Turn]) -> usize {
-    let Some(pos) = turns.iter().rposition(|t| is_relay_handoff_text(&t.text)) else {
+    let Some(pos) = turns.iter().rposition(|t| is_jaunt_handoff_text(&t.text)) else {
         return 0;
     };
-    let kept = turns[pos]
-        .text
-        .rfind(KEPT_MARKER)
-        .and_then(|i| {
-            turns[pos].text[i + KEPT_MARKER.len()..]
-                .split_whitespace()
-                .next()
-                .map(str::to_string)
+    let text = &turns[pos].text;
+    let kept = [KEPT_MARKER, LEGACY_KEPT_MARKER]
+        .iter()
+        .find_map(|marker| {
+            text.rfind(marker).and_then(|i| {
+                text[i + marker.len()..]
+                    .split_whitespace()
+                    .next()
+                    .and_then(|n| n.parse::<usize>().ok())
+            })
         })
-        .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(0);
     pos + 1 + kept
 }
 
-pub fn is_relay_handoff_text(s: &str) -> bool {
-    s.trim_start().starts_with("# [RELAY HANDOFF]")
+pub fn is_jaunt_handoff_text(s: &str) -> bool {
+    let trimmed = s.trim_start();
+    trimmed.starts_with("# [JAUNT HANDOFF]") || trimmed.starts_with("# [RELAY HANDOFF]")
 }
 
-/// Parse an embedded `# [RELAY HANDOFF]` block back into `ExtractedState` so multi-hop
+/// Parse an embedded `# [JAUNT HANDOFF]` block back into `ExtractedState` so multi-hop
 /// round-trips across all 5 harnesses retain 100% of critical state losslessly.
 fn seed_state_from_existing_handoffs(turns: &[Turn], state: &mut ExtractedState) {
     for turn in turns {
-        if !is_relay_handoff_text(&turn.text) {
+        if !is_jaunt_handoff_text(&turn.text) {
             continue;
         }
         let mut section = "";

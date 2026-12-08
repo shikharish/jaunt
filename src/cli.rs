@@ -13,12 +13,22 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+const EXAMPLES: &str = "\
+Examples:
+  jaunt doctor                             Check which tools and session folders are found
+  jaunt to codex                           Move this repo's newest session to Codex
+  jaunt to claude --budget 8000 --launch   Trim to 8k tokens and open Claude Code directly
+  jaunt to markdown -o - | pbcopy          Copy a plain markdown handoff to the clipboard
+  jaunt fork codex pi                      Create two dirty git worktrees to race two tools
+  jaunt compare --test-cmd \"cargo test\" --apply auto --cleanup";
+
 #[derive(Debug, Parser)]
 #[command(
-    name = "relay",
+    name = "jaunt",
     version,
-    about = "Move a coding-agent session between Claude Code, Codex, Pi, OpenCode and Antigravity, cut down to a token budget, and race two agents on the same uncommitted work.",
-    long_about = None
+    about = "Move a coding-agent session between Claude Code, Codex, Pi, OpenCode and Antigravity, cut to a token budget without model calls.",
+    long_about = None,
+    after_help = EXAMPLES
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -27,12 +37,12 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Cut the current (or given) session down to a token budget and write it in another tool's format.
+    /// Move the current (or given) session to another tool's format, cut to a token budget.
     To {
         /// Target format: claude, codex, pi, opencode, agy, markdown, json
         target: ExportTarget,
 
-        /// Explicit source session file (auto-discovers most recent repo session if omitted)
+        /// Source session file path, session ID (or prefix from `jaunt list`), or `opencode://<id>`
         #[arg(long, short = 'f')]
         from: Option<PathBuf>,
 
@@ -40,27 +50,27 @@ pub enum Commands {
         #[arg(long)]
         format: Option<Harness>,
 
-        /// Strict deterministic token budget for compacted context
+        /// Token budget for the handoff
         #[arg(long, short = 'b', default_value_t = 12_000)]
         budget: usize,
 
-        /// Explicit output file path (defaults to the target harness's native session store)
+        /// Output file path (use `-` for stdout with `markdown` or `json`)
         #[arg(long, short = 'o')]
         out: Option<PathBuf>,
 
-        /// Repository working directory for auto-discovery & git diff capture
+        /// Repository directory for session discovery and git diff
         #[arg(long)]
         repo: Option<PathBuf>,
 
-        /// Skip attaching live dirty `git diff` hunks
+        /// Skip attaching the current working tree `git diff`
         #[arg(long)]
         no_git: bool,
 
-        /// Preview compaction stats without writing target session file
+        /// Preview token counts without writing a session file
         #[arg(long)]
         dry_run: bool,
 
-        /// Launch the target tool right after writing the session (skipped if it is not installed)
+        /// Launch the target tool right after writing the session (skipped if not installed)
         #[arg(long)]
         launch: bool,
 
@@ -69,15 +79,15 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Create two parallel git worktrees carrying dirty edits and prep two harnesses to race.
+    /// Create two git worktrees with your uncommitted changes and a ready session in each.
     Fork {
-        /// First harness (claude, codex, pi, opencode, agy)
+        /// First tool (claude, codex, pi, opencode, agy)
         harness_a: Harness,
 
-        /// Second harness (claude, codex, pi, opencode, agy)
+        /// Second tool (claude, codex, pi, opencode, agy)
         harness_b: Harness,
 
-        /// Optional source session file to compact & carry into both worktrees
+        /// Source session file path or session ID (auto-discovers newest repo session if omitted)
         #[arg(long, short = 'f')]
         from: Option<PathBuf>,
 
@@ -85,7 +95,7 @@ pub enum Commands {
         #[arg(long)]
         format: Option<Harness>,
 
-        /// Token budget for compacted handoff
+        /// Token budget for the handoff in each worktree
         #[arg(long, short = 'b', default_value_t = 12_000)]
         budget: usize,
 
@@ -97,16 +107,12 @@ pub enum Commands {
         #[arg(long)]
         repo: Option<PathBuf>,
 
-        /// Attempt to launch installed harness CLIs (prints commands if missing)
-        #[arg(long)]
-        launch: bool,
-
         /// Emit machine-readable JSON output
         #[arg(long)]
         json: bool,
     },
 
-    /// Compare two forked worktrees side-by-side, optionally run tests in parallel, and apply the winner.
+    /// Compare two forked worktrees side-by-side, run tests in parallel, and apply the winner.
     Compare {
         /// Fork ID to compare (defaults to latest fork)
         fork_id: Option<String>,
@@ -119,15 +125,15 @@ pub enum Commands {
         #[arg(long)]
         test_cmd: Option<String>,
 
-        /// Apply the winning candidate back to primary working tree (`a`, `b`, or slot label)
+        /// Apply a candidate back to the main repo (`a`, `b`, slot label, or `auto` for the recommended winner)
         #[arg(long)]
         apply: Option<String>,
 
-        /// Interactively prompt to pick and apply the winning candidate
+        /// Interactively prompt to pick and apply the winner
         #[arg(long)]
         pick: bool,
 
-        /// Automatically clean up fork worktrees after `--apply` succeeds
+        /// Clean up fork worktrees and branches after `--apply` succeeds
         #[arg(long)]
         cleanup: bool,
 
@@ -136,12 +142,12 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Clean up fork worktrees, temporary branches, and manifests.
+    /// Remove fork worktrees, temporary branches, and manifests.
     Cleanup {
         /// Specific fork ID to remove (defaults to latest)
         fork_id: Option<String>,
 
-        /// Remove ALL relay forks in this repository
+        /// Remove all jaunt forks in this repository
         #[arg(long)]
         all: bool,
 
@@ -157,7 +163,7 @@ pub enum Commands {
     /// Show where a session's tokens go.
     #[command(alias = "stats")]
     Inspect {
-        /// Session file path (auto-discovers active repo session if omitted)
+        /// Session file path or session ID (auto-discovers newest repo session if omitted)
         path: Option<PathBuf>,
 
         /// Explicit source harness override
@@ -181,9 +187,9 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Live-watch an active session file and alert when context bloat spikes.
+    /// Watch an active session file and warn when its token count spikes.
     Watch {
-        /// Session file path (auto-discovers active repo session if omitted)
+        /// Session file path or session ID (auto-discovers newest repo session if omitted)
         path: Option<PathBuf>,
 
         /// Explicit source harness override
@@ -194,7 +200,7 @@ pub enum Commands {
         #[arg(long, default_value_t = 1000)]
         interval_ms: u64,
 
-        /// Token threshold that triggers high-bloat alert
+        /// Token threshold that triggers a high-bloat alert
         #[arg(long, default_value_t = 80_000)]
         warn_tokens: usize,
 
@@ -219,9 +225,9 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Discover local sessions across Claude Code, Codex, Pi, OpenCode, and Antigravity.
+    /// List local sessions across Claude Code, Codex, Pi, OpenCode, and Antigravity.
     List {
-        /// Filter to a single harness
+        /// Filter to a single tool
         #[arg(long)]
         harness: Option<Harness>,
 
@@ -242,7 +248,7 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Check installed harnesses, session directories, and git worktree readiness.
+    /// Check installed tools, session folders, and git readiness.
     #[command(alias = "doctors")]
     Doctor {
         /// Emit machine-readable JSON output
@@ -267,6 +273,17 @@ pub fn run(cli: Cli) -> Result<()> {
             launch,
             json,
         } => {
+            let to_stdout = out.as_deref() == Some(Path::new("-"));
+            if to_stdout && !matches!(target, ExportTarget::Markdown | ExportTarget::Json) {
+                bail!(
+                    "`--out -` (stdout) is only supported for 'markdown' and 'json' targets, not '{}'",
+                    target.slug()
+                );
+            }
+            if to_stdout && json {
+                bail!("cannot combine `--out -` with `--json` (both write to stdout)");
+            }
+
             let start = Instant::now();
             let explicit_repo = repo.is_some();
             let repo_dir = resolve_repo_dir(repo)?;
@@ -276,9 +293,11 @@ pub fn run(cli: Cli) -> Result<()> {
                 raw.cwd = repo_dir.clone();
             }
 
-            let mut c_opts = CompactOptions::default();
-            c_opts.budget_tokens = budget;
-            c_opts.attach_git_diff = !no_git;
+            let c_opts = CompactOptions {
+                budget_tokens: budget,
+                attach_git_diff: !no_git,
+                ..Default::default()
+            };
             let compacted = compact_bundle(&raw, &c_opts);
 
             if dry_run {
@@ -314,23 +333,40 @@ pub fn run(cli: Cli) -> Result<()> {
             let emit = emit_session(&compacted, target, out.as_deref(), &roots)?;
             let elapsed_ms = start.elapsed().as_millis();
 
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "source_harness": raw.source_harness.slug(),
-                        "target": emit.target,
-                        "elapsed_ms": elapsed_ms,
-                        "compaction": compacted.compaction,
-                        "emit": emit,
-                    }))?
-                );
-            } else {
-                ui::print_teleport_result(&compacted, &emit, elapsed_ms);
+            if !to_stdout {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "source_harness": raw.source_harness.slug(),
+                            "target": emit.target,
+                            "elapsed_ms": elapsed_ms,
+                            "compaction": compacted.compaction,
+                            "emit": emit,
+                        }))?
+                    );
+                } else {
+                    ui::print_handoff_result(&compacted, &emit, elapsed_ms);
+                }
             }
 
             if launch && let Some(ref bin) = emit.launch_binary {
                 if emit.binary_installed {
+                    if target == ExportTarget::Harness(Harness::OpenCode) {
+                        let import_status = Command::new(bin)
+                            .arg("import")
+                            .arg(&emit.output_path)
+                            .current_dir(&compacted.cwd)
+                            .status()
+                            .with_context(|| format!("failed to run '{} import'", bin))?;
+                        if !import_status.success() {
+                            bail!(
+                                "'{} import' exited with status {:?}",
+                                bin,
+                                import_status.code()
+                            );
+                        }
+                    }
                     let status = Command::new(bin)
                         .args(&emit.launch_args)
                         .current_dir(&compacted.cwd)
@@ -357,12 +393,14 @@ pub fn run(cli: Cli) -> Result<()> {
             budget,
             worktree_dir,
             repo,
-            launch,
             json,
         } => {
             let repo_dir = resolve_repo_dir(repo)?;
             let source_bundle = match from {
-                Some(path) => Some(parse_session_file(&path, format)?),
+                Some(path) => {
+                    let resolved = resolve_session_path(Some(path), &repo_dir, &roots)?;
+                    Some(parse_session_file(&resolved, format)?)
+                }
                 None => {
                     let discovered = discover_sessions(&repo_dir, None, &roots, 1);
                     if let Some(first) = discovered.into_iter().find(|s| s.matches_repo) {
@@ -378,7 +416,6 @@ pub fn run(cli: Cli) -> Result<()> {
                 harness_b,
                 budget_tokens: budget,
                 worktree_root: worktree_dir,
-                launch,
             };
 
             let manifest = create_fork(&repo_dir, source_bundle.as_ref(), &opts, &roots)?;
@@ -403,14 +440,28 @@ pub fn run(cli: Cli) -> Result<()> {
             let repo_dir = resolve_repo_dir(repo)?;
             let report = compare_fork(&repo_dir, fork_id.as_deref(), test_cmd.as_deref())?;
 
-            let mut chosen = apply;
+            let mut chosen = match apply {
+                Some(ref sel)
+                    if sel.eq_ignore_ascii_case("auto") || sel.eq_ignore_ascii_case("winner") =>
+                {
+                    match report.recommended_winner.clone() {
+                        Some(w) => Some(w),
+                        None => bail!(
+                            "cannot auto-apply: no clear winner ({}). Pass `--apply a` or `--apply b` to choose manually.",
+                            report.reason
+                        ),
+                    }
+                }
+                other => other,
+            };
+
             if !json {
                 ui::print_compare_report(&report);
             }
 
             if chosen.is_none() && pick {
                 print!(
-                    "\nPick winner to apply to primary tree [a ({}) / b ({}) / n]: ",
+                    "\nPick winner to apply to main repo [a ({}) / b ({}) / n]: ",
                     report.slot_a.label, report.slot_b.label
                 );
                 io::stdout().flush()?;
@@ -487,9 +538,11 @@ pub fn run(cli: Cli) -> Result<()> {
             }
             bundle.state = extract_state(&bundle, !no_git, 16_384);
 
-            let mut c_opts = CompactOptions::default();
-            c_opts.budget_tokens = budget;
-            c_opts.attach_git_diff = !no_git;
+            let c_opts = CompactOptions {
+                budget_tokens: budget,
+                attach_git_diff: !no_git,
+                ..Default::default()
+            };
             let compacted = compact_bundle(&bundle, &c_opts);
             let projected = compacted
                 .compaction
@@ -547,21 +600,27 @@ pub fn run(cli: Cli) -> Result<()> {
             json,
         } => {
             let repo_dir = resolve_repo_dir(repo)?;
-            let mut sessions =
+            let discovered =
                 discover_sessions(&repo_dir, harness, &roots, if all { limit } else { 200 });
-            if !all {
-                let matching: Vec<_> = sessions
-                    .iter()
-                    .filter(|s| s.matches_repo)
-                    .cloned()
-                    .collect();
-                if !matching.is_empty() {
-                    sessions = matching;
-                }
-                sessions.truncate(limit);
-            }
+            let (sessions, other_count) = if all {
+                (discovered, 0usize)
+            } else {
+                let total = discovered.len();
+                let mut matching: Vec<_> =
+                    discovered.into_iter().filter(|s| s.matches_repo).collect();
+                let others = total.saturating_sub(matching.len());
+                matching.truncate(limit);
+                (matching, others)
+            };
+
             if json {
                 println!("{}", serde_json::to_string_pretty(&sessions)?);
+            } else if sessions.is_empty() && !all && other_count > 0 {
+                println!(
+                    "No sessions found for '{}'. {} session(s) found in other folders — run `jaunt list --all` to see them.",
+                    repo_dir.display(),
+                    other_count
+                );
             } else {
                 ui::print_session_list(&sessions);
             }
@@ -606,10 +665,38 @@ fn resolve_session_path(
     roots: &HarnessRoots,
 ) -> Result<PathBuf> {
     if let Some(p) = explicit {
-        if !p.exists() && !p.to_string_lossy().starts_with("opencode://") {
-            bail!("session file '{}' does not exist", p.display());
+        let s = p.to_string_lossy();
+        if p.exists() || s.starts_with("opencode://") {
+            return Ok(p);
         }
-        return Ok(p);
+        // If it looks like a session ID (no path separators, at least 4 chars), look it up across
+        // discovered sessions so users can pass IDs copied from `jaunt list`.
+        if !s.contains('/') && !s.contains('\\') && s.len() >= 4 {
+            let all = discover_sessions(repo_dir, None, roots, 500);
+            if let Some(exact) = all.iter().find(|d| d.session_id == s.as_ref()) {
+                return Ok(exact.path.clone());
+            }
+            let prefix_matches: Vec<_> = all
+                .iter()
+                .filter(|d| d.session_id.starts_with(s.as_ref()))
+                .collect();
+            if prefix_matches.len() == 1 {
+                return Ok(prefix_matches[0].path.clone());
+            }
+            if prefix_matches.len() > 1 {
+                let ids: Vec<&str> = prefix_matches
+                    .iter()
+                    .take(5)
+                    .map(|d| d.session_id.as_str())
+                    .collect();
+                bail!(
+                    "session ID prefix '{}' matches multiple sessions ({}); pass a longer prefix or the full path",
+                    s,
+                    ids.join(", ")
+                );
+            }
+        }
+        bail!("session file '{}' does not exist", p.display());
     }
     let sessions = discover_sessions(repo_dir, None, roots, 10);
     // Only a session that belongs to this repo is picked automatically: silently taking another
@@ -620,7 +707,7 @@ fn resolve_session_path(
     if let Some(other) = sessions.first() {
         bail!(
             "no coding-agent session found for '{}'. The newest session on this machine belongs to '{}' ({}); \
-             pass `--from {}` to use it, or run `relay list --all`",
+             pass `--from {}` to use it, or run `jaunt list --all`",
             repo_dir.display(),
             other
                 .cwd
@@ -632,7 +719,7 @@ fn resolve_session_path(
         )
     }
     bail!(
-        "no coding-agent session found for '{}'; pass `--from <session-file>` or run `relay list --all`",
+        "no coding-agent session found for '{}'; pass `--from <session-file>` or run `jaunt list --all`",
         repo_dir.display()
     )
 }

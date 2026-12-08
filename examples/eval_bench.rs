@@ -1,6 +1,6 @@
-use relay::compact::{CompactOptions, compact_bundle, extract_state};
-use relay::ir::{ExportTarget, Harness, RelayBundle, Role, Turn};
-use relay::parsers::{HarnessRoots, emit_session, parse_session_bytes, parse_session_file};
+use jaunt::compact::{CompactOptions, compact_bundle, extract_state};
+use jaunt::ir::{ExportTarget, Harness, JauntBundle, Role, Turn};
+use jaunt::parsers::{HarnessRoots, emit_session, parse_session_bytes, parse_session_file};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ struct Scenario {
     budget: usize,
     is_tiny_chat: bool,
     exploration_rounds: usize,
-    // Ground-truth markers to score recall objectively across raw, tail-trim, and relay
+    // Ground-truth markers to score recall objectively across raw, tail-trim, and jaunt
     early_constraint: &'static str,
     explicit_decision: &'static str,
     implicit_decision: &'static str, // Adversarial: unmarked conversational nuance!
@@ -88,7 +88,7 @@ fn setup_repo(
     };
     git(&["init", "-q", "-b", "main"]);
     git(&["config", "user.email", "eval@example.com"]);
-    git(&["config", "user.name", "Relay Eval"]);
+    git(&["config", "user.name", "Jaunt Eval"]);
     for (rel, content) in files {
         let p = root.join(rel);
         if let Some(par) = p.parent() {
@@ -201,17 +201,17 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
         ),
         thinking: Some(noisy_thinking(sc.id, 35)),
         tool_calls: vec![
-            relay::ir::ToolCall {
+            jaunt::ir::ToolCall {
                 id: "tc_early_read".into(),
                 name: "Read".into(),
-                kind: relay::ir::ToolKind::ReadFile,
+                kind: jaunt::ir::ToolKind::ReadFile,
                 arguments: json!({"file_path": sc.early_read_file, "offset": 1, "limit": 140}),
                 raw_tokens: 18,
             },
-            relay::ir::ToolCall {
+            jaunt::ir::ToolCall {
                 id: "tc_early_edit".into(),
                 name: "Edit".into(),
-                kind: relay::ir::ToolKind::EditFile,
+                kind: jaunt::ir::ToolKind::EditFile,
                 arguments: json!({"file_path": sc.modified_files[0]}),
                 raw_tokens: 12,
             },
@@ -227,10 +227,10 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
         thinking: None,
         tool_calls: vec![],
         tool_results: vec![
-            relay::ir::ToolResult {
+            jaunt::ir::ToolResult {
                 tool_call_id: "tc_early_read".into(),
                 tool_name: "Read".into(),
-                kind: relay::ir::ToolKind::ReadFile,
+                kind: jaunt::ir::ToolKind::ReadFile,
                 content: noisy_code("early_read", 180),
                 is_error: false,
                 exit_code: None,
@@ -238,10 +238,10 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
                 folded: false,
                 original_tokens: 0,
             },
-            relay::ir::ToolResult {
+            jaunt::ir::ToolResult {
                 tool_call_id: "tc_early_edit".into(),
                 tool_name: "Edit".into(),
-                kind: relay::ir::ToolKind::EditFile,
+                kind: jaunt::ir::ToolKind::EditFile,
                 content: format!("Edited {}", sc.modified_files[0]),
                 is_error: false,
                 exit_code: None,
@@ -311,17 +311,17 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
             ),
             thinking: Some(noisy_thinking(&file, 32)),
             tool_calls: vec![
-                relay::ir::ToolCall {
+                jaunt::ir::ToolCall {
                     id: format!("tc_r_{}", round),
                     name: "Read".into(),
-                    kind: relay::ir::ToolKind::ReadFile,
+                    kind: jaunt::ir::ToolKind::ReadFile,
                     arguments: json!({"file_path": file, "offset": (round - 1) * 50 + 1, "limit": 90}),
                     raw_tokens: 16,
                 },
-                relay::ir::ToolCall {
+                jaunt::ir::ToolCall {
                     id: format!("tc_g_{}", round),
                     name: "Grep".into(),
-                    kind: relay::ir::ToolKind::Search,
+                    kind: jaunt::ir::ToolKind::Search,
                     arguments: json!({"pattern": "handler"}),
                     raw_tokens: 10,
                 },
@@ -338,10 +338,10 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
             thinking: None,
             tool_calls: vec![],
             tool_results: vec![
-                relay::ir::ToolResult {
+                jaunt::ir::ToolResult {
                     tool_call_id: format!("tc_r_{}", round),
                     tool_name: "Read".into(),
-                    kind: relay::ir::ToolKind::ReadFile,
+                    kind: jaunt::ir::ToolKind::ReadFile,
                     content: noisy_code(&format!("dump_{}", round), 160),
                     is_error: false,
                     exit_code: None,
@@ -349,10 +349,10 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
                     folded: false,
                     original_tokens: 0,
                 },
-                relay::ir::ToolResult {
+                jaunt::ir::ToolResult {
                     tool_call_id: format!("tc_g_{}", round),
                     tool_name: "Grep".into(),
-                    kind: relay::ir::ToolKind::Search,
+                    kind: jaunt::ir::ToolKind::Search,
                     content: noisy_code(&format!("grep_{}", round), 95),
                     is_error: false,
                     exit_code: None,
@@ -390,17 +390,17 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
         ),
         thinking: Some(noisy_thinking("final verification", 28)),
         tool_calls: vec![
-            relay::ir::ToolCall {
+            jaunt::ir::ToolCall {
                 id: "tc_edit_final".into(),
                 name: "Edit".into(),
-                kind: relay::ir::ToolKind::EditFile,
+                kind: jaunt::ir::ToolKind::EditFile,
                 arguments: json!({"file_path": second_file}),
                 raw_tokens: 12,
             },
-            relay::ir::ToolCall {
+            jaunt::ir::ToolCall {
                 id: "tc_test_fail".into(),
                 name: "Bash".into(),
-                kind: relay::ir::ToolKind::Shell,
+                kind: jaunt::ir::ToolKind::Shell,
                 arguments: json!({"command": "run_tests --workspace"}),
                 raw_tokens: 14,
             },
@@ -417,10 +417,10 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
         thinking: None,
         tool_calls: vec![],
         tool_results: vec![
-            relay::ir::ToolResult {
+            jaunt::ir::ToolResult {
                 tool_call_id: "tc_edit_final".into(),
                 tool_name: "Edit".into(),
-                kind: relay::ir::ToolKind::EditFile,
+                kind: jaunt::ir::ToolKind::EditFile,
                 content: format!("Edited {}", second_file),
                 is_error: false,
                 exit_code: None,
@@ -428,10 +428,10 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
                 folded: false,
                 original_tokens: 0,
             },
-            relay::ir::ToolResult {
+            jaunt::ir::ToolResult {
                 tool_call_id: "tc_test_fail".into(),
                 tool_name: "Bash".into(),
-                kind: relay::ir::ToolKind::Shell,
+                kind: jaunt::ir::ToolKind::Shell,
                 content: noisy_fail,
                 is_error: true,
                 exit_code: Some(1),
@@ -454,12 +454,12 @@ fn serialize_as_harness(
     sid: &str,
     corrupt_tail: bool,
 ) -> Vec<u8> {
-    let mut b = RelayBundle::new(harness, sid.to_string(), PathBuf::from(cwd));
+    let mut b = JauntBundle::new(harness, sid.to_string(), PathBuf::from(cwd));
     b.git_branch = Some("main".into());
     b.model = Some("claude-opus-4-6".into());
     b.turns = turns.to_vec();
     let tmp = std::env::temp_dir().join(format!(
-        "relay-eval-ser-{}-{}.{}",
+        "jaunt-eval-ser-{}-{}.{}",
         sid,
         std::process::id(),
         harness.file_extension()
@@ -480,7 +480,7 @@ fn serialize_as_harness(
 }
 
 /// Flatten all text visible to the resuming LLM in a bundle (turns + tool calls + tool results).
-fn flatten_bundle_corpus(bundle: &RelayBundle) -> String {
+fn flatten_bundle_corpus(bundle: &JauntBundle) -> String {
     let mut out = String::new();
     for t in &bundle.turns {
         out.push_str(&t.text);
@@ -504,7 +504,7 @@ fn flatten_bundle_corpus(bundle: &RelayBundle) -> String {
 }
 
 /// Baseline 2: Naive tail truncation — keep the newest turns from the end that fit inside `budget`.
-fn naive_tail_truncate(raw: &RelayBundle, budget: usize) -> RelayBundle {
+fn naive_tail_truncate(raw: &JauntBundle, budget: usize) -> JauntBundle {
     let mut kept = Vec::new();
     let mut used = 0usize;
     for t in raw.turns.iter().rev() {
@@ -541,7 +541,7 @@ fn naive_tail_truncate(raw: &RelayBundle, budget: usize) -> RelayBundle {
 
 fn score_bundle(
     sc: &Scenario,
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     orig_tokens: usize,
     latency_ms: f64,
 ) -> EvalScores {
@@ -607,7 +607,7 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("benchmarks/eval_results.json"));
 
-    let work = std::env::temp_dir().join(format!("relay-eval-{}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("jaunt-eval-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).unwrap();
 
@@ -822,9 +822,11 @@ fn main() {
 
         // Strategy 3: `relay` deterministic compaction + live git diff + native target emit -> re-parse
         let t2 = Instant::now();
-        let mut opts = CompactOptions::default();
-        opts.budget_tokens = sc.budget;
-        opts.attach_git_diff = !sc.is_tiny_chat;
+        let opts = CompactOptions {
+            budget_tokens: sc.budget,
+            attach_git_diff: !sc.is_tiny_chat,
+            ..Default::default()
+        };
         let compacted = compact_bundle(&parsed, &opts);
         let relay_out_file = work.join(format!(
             "{}_relay.{}",

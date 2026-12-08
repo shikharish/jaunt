@@ -6,8 +6,8 @@ cd "$ROOT_DIR"
 
 OUT_FILE="${1:-benchmarks/results.json}"
 
-echo "[relay] Building optimized release binary & benchmark runner..."
-cargo build --release --bin relay --example bench_runner --quiet
+echo "[jaunt] Building optimized release binary & benchmark runner..."
+cargo build --release --bin jaunt --example bench_runner --quiet
 
-echo "[relay] Running benchmark suite..."
-./target/release/examples/bench_runner "$OUT_FILE" ./target/release/relay
+echo "[jaunt] Running benchmark suite..."
+./target/release/examples/bench_runner "$OUT_FILE" ./target/release/jaunt

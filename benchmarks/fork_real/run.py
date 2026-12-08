@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""relay fork + compare with real agents.
+"""jaunt fork + compare with real agents.
 
 For each task, start from the stopped mid-task repo of the task-completion benchmark (dirty work in
 progress + the stopped agent's Pi session):
-  1. `relay fork pi codex` makes two worktrees carrying the uncommitted work, plus native sessions.
-  2. Slot A: Pi + Claude Sonnet 5.5 resumes the native Pi session relay wrote.
+  1. `jaunt fork pi codex` makes two worktrees carrying the uncommitted work, plus native sessions.
+  2. Slot A: Pi + Claude Sonnet 5.5 resumes the native Pi session jaunt wrote.
      Slot B: Pi + Claude Opus 5.5 starts from the slot's markdown handoff (a second model racing).
-  3. `relay compare --test-cmd <hidden tests>` scores both slots and recommends a winner.
-  4. `relay compare --apply <winner> --cleanup` merges the winner back; the hidden tests are run again
+  3. `jaunt compare --test-cmd <hidden tests>` scores both slots and recommends a winner.
+  4. `jaunt compare --apply <winner> --cleanup` merges the winner back; the hidden tests are run again
      on the primary repo, and leftover worktrees/branches are checked.
 
 Usage: run.py --work DIR --out results.json [--tasks a,b,c]
@@ -27,7 +27,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks/task_completion"))
 from tasks import TASKS  # noqa: E402
 
-RELAY = str(ROOT / "target/release/relay")
+JAUNT = str(ROOT / "target/release/jaunt")
 TC = ROOT / ".agent-notes/tc/main"
 FLAGS = ["-ne", "-ns", "-nc", "-np", "--no-mcp"]
 TAKEOVER = ("You are taking over this task from another agent that was stopped partway through. Continue from where "
@@ -35,7 +35,7 @@ TAKEOVER = ("You are taking over this task from another agent that was stopped p
 
 
 def env_for(cwd, extra=None):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PI_SESSION", "PI_MODEL", "PI_PROVIDER", "RELAY_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PI_SESSION", "PI_MODEL", "PI_PROVIDER", "JAUNT_", "RELAY_"))}
     env["PWD"] = str(cwd)
     env.update(extra or {})
     return env
@@ -65,10 +65,10 @@ def run_task(name, work):
     a_session = next((TC / name / "A" / "sessions").glob("*.jsonl"))
     hs = d / "hidden.sh"
     hidden_script(task, hs)
-    renv = {"RELAY_PI_DIR": str(d / "stores/pi"), "RELAY_CODEX_DIR": str(d / "stores/codex")}
+    renv = {"JAUNT_PI_DIR": str(d / "stores/pi"), "JAUNT_CODEX_DIR": str(d / "stores/codex")}
     res = {"task": name}
     t0 = time.perf_counter()
-    p = subprocess.run([RELAY, "fork", "pi", "codex", "--from", str(a_session), "--repo", str(primary), "--json"],
+    p = subprocess.run([JAUNT, "fork", "pi", "codex", "--from", str(a_session), "--repo", str(primary), "--json"],
                        capture_output=True, text=True, env=env_for(primary, renv))
     res["fork_seconds"] = round(time.perf_counter() - t0, 2)
     if p.returncode:
@@ -96,7 +96,7 @@ def run_task(name, work):
         fa, fb = ex.submit(slot_a), ex.submit(slot_b)
         res["slot_exit"] = {"pi (sonnet, native session)": fa.result(), "codex slot (opus, handoff)": fb.result()}
     res["race_seconds"] = round(time.perf_counter() - t0, 1)
-    p = subprocess.run([RELAY, "compare", fid, "--repo", str(primary), "--test-cmd", f"bash {hs}", "--json"],
+    p = subprocess.run([JAUNT, "compare", fid, "--repo", str(primary), "--test-cmd", f"bash {hs}", "--json"],
                        capture_output=True, text=True, env=env_for(primary, renv))
     if p.returncode:
         res["error"] = "compare: " + p.stderr[-300:]
@@ -122,7 +122,7 @@ def run_task(name, work):
         winner = next(l for l, ok in truth.items() if ok)  # tie: apply a passing slot to exercise --apply
         res["applied_on_tie"] = winner
     if winner:
-        p = subprocess.run([RELAY, "compare", fid, "--repo", str(primary), "--apply", winner, "--cleanup", "--json"],
+        p = subprocess.run([JAUNT, "compare", fid, "--repo", str(primary), "--apply", winner, "--cleanup", "--json"],
                            capture_output=True, text=True, env=env_for(primary, renv))
         res["apply_exit"] = p.returncode
         if p.returncode:
@@ -130,9 +130,9 @@ def run_task(name, work):
         q = subprocess.run(["bash", str(hs)], cwd=primary, capture_output=True, text=True, env=env_for(primary))
         res["primary_hidden_pass_after_apply"] = q.returncode == 0
         wl = subprocess.run(["git", "worktree", "list"], cwd=primary, capture_output=True, text=True).stdout
-        br = subprocess.run(["git", "branch", "--list", "relay/*"], cwd=primary, capture_output=True, text=True).stdout
+        br = subprocess.run(["git", "branch", "--list", "jaunt/*"], cwd=primary, capture_output=True, text=True).stdout
         res["leftover_worktrees"] = len(wl.strip().splitlines()) - 1
-        res["leftover_relay_branches"] = len([l for l in br.splitlines() if l.strip()])
+        res["leftover_jaunt_branches"] = len([l for l in br.splitlines() if l.strip()])
     return res
 
 

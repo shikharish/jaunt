@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Real-harness load test for relay.
+"""Real-harness load test for jaunt.
 
 For each target harness:
-  1. relay compacts the scenario session and writes it into that harness's native store
+  1. jaunt compacts the scenario session and writes it into that harness's native store
      (inside a throwaway HOME, so nothing touches your real sessions).
   2. The REAL harness CLI resumes that session headlessly and asks one question,
      pointed at a local fake model server (mock_llm.py) instead of a real model.
@@ -11,7 +11,7 @@ For each target harness:
 
 Pi is additionally opened in its interactive TUI inside a pseudo-terminal to catch render crashes.
 
-Usage: run.py [--relay PATH] [--bin-dir DIR] [--only claude,codex,...] [--out results.json]
+Usage: run.py [--jaunt PATH] [--bin-dir DIR] [--only claude,codex,...] [--out results.json]
 """
 import argparse
 import json
@@ -33,7 +33,7 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import scenario  # noqa: E402
 
-REPLY = "RELAY_MOCK_REPLY_OK"
+REPLY = "JAUNT_MOCK_REPLY_OK"
 QUESTION = "What exact compiler error are we fixing, in which file, and what is the next step?"
 BUDGET = 8000
 
@@ -118,11 +118,11 @@ def run(cmd, env, cwd, timeout=120, stdin=subprocess.DEVNULL):
         return -999, so or "", f"TIMEOUT after {timeout}s\n{se or ''}", (time.perf_counter() - t0) * 1000
 
 
-def relay_to(relay, target, session, repo, env):
-    code, out, err, ms = run([relay, "to", target, "--from", str(session), "--repo", str(repo),
+def jaunt_to(jaunt, target, session, repo, env):
+    code, out, err, ms = run([jaunt, "to", target, "--from", str(session), "--repo", str(repo),
                               "--budget", str(BUDGET), "--json"], env, repo, timeout=60)
     if code != 0:
-        raise RuntimeError(f"relay to {target} failed: {err}\n{out}")
+        raise RuntimeError(f"jaunt to {target} failed: {err}\n{out}")
     return json.loads(out)
 
 
@@ -165,11 +165,11 @@ def tui_smoke(cmd, env, cwd, seconds=6.0, cols=120, rows=40):
 # ---------------------------------------------------------------- per-harness setup
 def setup_claude(home, port, env):
     env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}"
-    env["ANTHROPIC_API_KEY"] = "sk-ant-mock-relay-load-test"
+    env["ANTHROPIC_API_KEY"] = "sk-ant-mock-jaunt-load-test"
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
     env["DISABLE_AUTOUPDATER"] = "1"
     env["DISABLE_TELEMETRY"] = "1"
-    env["RELAY_CLAUDE_DIR"] = str(home / ".claude/projects")
+    env["JAUNT_CLAUDE_DIR"] = str(home / ".claude/projects")
 
 
 def setup_codex(home, port, env):
@@ -180,7 +180,7 @@ def setup_codex(home, port, env):
         f'base_url = "http://127.0.0.1:{port}/v1"\nwire_api = "responses"\nenv_key = "MOCK_API_KEY"\n')
     env["MOCK_API_KEY"] = "mock"
     env["CODEX_HOME"] = str(cdir)
-    env["RELAY_CODEX_DIR"] = str(cdir / "sessions")
+    env["JAUNT_CODEX_DIR"] = str(cdir / "sessions")
 
 
 def setup_opencode(home, port, env):
@@ -194,7 +194,7 @@ def setup_opencode(home, port, env):
     env["XDG_DATA_HOME"] = str(home / ".local/share")
     env["XDG_STATE_HOME"] = str(home / ".local/state")
     env["XDG_CACHE_HOME"] = str(home / ".cache")
-    env["RELAY_OPENCODE_DIR"] = str(home / ".local/share/opencode/storage")
+    env["JAUNT_OPENCODE_DIR"] = str(home / ".local/share/opencode/storage")
 
 
 def setup_pi(home, port, env):
@@ -206,7 +206,7 @@ def setup_pi(home, port, env):
                     "contextWindow": 200000, "maxTokens": 8192,
                     "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}]}}}))
     env["PI_CODING_AGENT_DIR"] = str(adir)
-    env["RELAY_PI_DIR"] = str(adir / "sessions")
+    env["JAUNT_PI_DIR"] = str(adir / "sessions")
 
 
 PI_FLAGS = ["--provider", "mock", "--model", "mock-model", "--offline", "-ne", "-ns", "-nc", "-np", "--no-mcp", "-na"]
@@ -229,20 +229,20 @@ def launch_cmds(target, binary, emit, repo):
 SETUP = {"claude": setup_claude, "codex": setup_codex, "opencode": setup_opencode, "pi": setup_pi}
 
 
-def test_target(target, binary, relay, root, session, repo):
+def test_target(target, binary, jaunt, root, session, repo):
     home = root / f"home-{target}"
     home.mkdir()
     mock = Mock(root / f"mock-{target}")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("RELAY_", "PI_", "ANTHROPIC_", "OPENAI_", "CODEX_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("JAUNT_", "RELAY_", "PI_", "ANTHROPIC_", "OPENAI_", "CODEX_"))}
     env.update({"HOME": str(home), "TERM": "xterm-256color", "NO_COLOR": "1"})
-    for k in ("RELAY_AGY_DIR",):
+    for k in ("JAUNT_AGY_DIR",):
         env[k] = str(home / "agy-brain")
-    res = {"target": target, "harness_binary": binary, "harness_version": version_of(binary)}
+    res = {"target": target, "harness_binary": pathlib.Path(binary).name, "harness_version": version_of(binary)}
     try:
         SETUP[target](home, mock.port, env)
-        out = relay_to(relay, target, session, repo, env)
+        out = jaunt_to(jaunt, target, session, repo, env)
         emit = out["emit"]
-        res["relay_ms"] = out["elapsed_ms"]
+        res["jaunt_ms"] = out["elapsed_ms"]
         res["compaction"] = {k: out["compaction"][k] for k in ("original_tokens", "compacted_tokens", "reduction_pct")}
         res["written"] = emit["output_path"].replace(str(home), "$HOME")
         res["resume_command"] = emit["resume_command"].replace(str(home), "$HOME")
@@ -283,17 +283,17 @@ def test_target(target, binary, relay, root, session, repo):
     return res
 
 
-def agy_check(relay, root, session, repo):
-    """Antigravity stores conversations as protobuf inside SQLite; relay cannot write those.
+def agy_check(jaunt, root, session, repo):
+    """Antigravity stores conversations as protobuf inside SQLite; jaunt cannot write those.
     We check the honest path instead: the emitted handoff file exists, carries every fact,
     and the printed resume command does not claim a native resume that would fail."""
     home = root / "home-agy"
     home.mkdir()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
-    env["RELAY_AGY_DIR"] = str(home / "brain")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("JAUNT_", "RELAY_"))}
+    env["JAUNT_AGY_DIR"] = str(home / "brain")
     res = {"target": "agy", "mode": "handoff prompt (no native resume)"}
     try:
-        out = relay_to(relay, "agy", session, repo, env)
+        out = jaunt_to(jaunt, "agy", session, repo, env)
         emit = out["emit"]
         res["resume_command"] = emit["resume_command"].replace(str(home), "$HOME")
         handoff = pathlib.Path(emit.get("handoff_path") or "")
@@ -315,14 +315,14 @@ def agy_check(relay, root, session, repo):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--relay", default=str(ROOT / "target/release/relay"))
-    ap.add_argument("--bin-dir", default=os.environ.get("RELAY_HARNESS_BIN_DIR"))
+    ap.add_argument("--jaunt", "--relay", dest="jaunt", default=str(ROOT / "target/release/jaunt"))
+    ap.add_argument("--bin-dir", default=os.environ.get("JAUNT_HARNESS_BIN_DIR") or os.environ.get("RELAY_HARNESS_BIN_DIR"))
     ap.add_argument("--only", default="claude,codex,opencode,pi,agy")
     ap.add_argument("--out", default=None)
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
-    root = pathlib.Path(tempfile.mkdtemp(prefix="relay-load-")).resolve()
+    root = pathlib.Path(tempfile.mkdtemp(prefix="jaunt-load-")).resolve()
     repo = root / "hyper-router"
     session = root / "claude-session.jsonl"
     scenario.make_repo(repo)
@@ -331,14 +331,14 @@ def main():
     results = []
     for target in args.only.split(","):
         if target == "agy":
-            r = agy_check(args.relay, root, session, repo)
+            r = agy_check(args.jaunt, root, session, repo)
         else:
             binary = which({"claude": "claude", "codex": "codex", "opencode": "opencode", "pi": "pi"}[target],
                            args.bin_dir)
             if not binary:
                 r = {"target": target, "pass": False, "error": "harness binary not found"}
             else:
-                r = test_target(target, binary, args.relay, root, session, repo)
+                r = test_target(target, binary, args.jaunt, root, session, repo)
         results.append(r)
         status = "PASS" if r.get("pass") else "FAIL"
         print(f"[{status}] {target:9s} loaded={r.get('loaded_and_replied', '-')} facts={r.get('facts_score', '-')} "

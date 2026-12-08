@@ -1,6 +1,6 @@
 use crate::compact::{CompactOptions, compact_bundle, render_handoff_markdown};
 use crate::git_state::{git_bytes, git_stdout};
-use crate::ir::{ExportTarget, Harness, RelayBundle};
+use crate::ir::{ExportTarget, Harness, JauntBundle};
 use crate::parsers::{EmitResult, HarnessRoots, emit_session};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
@@ -18,7 +18,6 @@ pub struct ForkOptions {
     pub harness_b: Harness,
     pub budget_tokens: usize,
     pub worktree_root: Option<PathBuf>,
-    pub launch: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,13 +111,13 @@ pub struct CleanupReport {
 /// and untracked edits from the current repo, and compile compacted native sessions for both harnesses.
 pub fn create_fork(
     repo_dir: &Path,
-    source_bundle: Option<&RelayBundle>,
+    source_bundle: Option<&JauntBundle>,
     opts: &ForkOptions,
     roots: &HarnessRoots,
 ) -> Result<ForkManifest> {
     let start = Instant::now();
     let repo_root = resolve_git_root(repo_dir)?;
-    ensure_relay_git_exclude(&repo_root)?;
+    ensure_jaunt_git_exclude(&repo_root)?;
 
     // Capture HEAD, branch, staged patch, unstaged patch, and untracked files in parallel!
     let (base_head_res, base_branch, staged_patch, unstaged_patch, untracked_raw) =
@@ -152,7 +151,7 @@ pub fn create_fork(
         });
 
     let base_head = base_head_res
-        .context("repository must have at least one commit before running `relay fork`")?
+        .context("repository must have at least one commit before running `jaunt fork`")?
         .trim()
         .to_string();
 
@@ -160,7 +159,7 @@ pub fn create_fork(
         .split(|&b| b == 0)
         .filter(|s| !s.is_empty())
         .map(|s| String::from_utf8_lossy(s).into_owned())
-        .filter(|p| !is_relay_internal_path(p))
+        .filter(|p| !is_jaunt_internal_path(p))
         .collect();
 
     let dirty_checkpoint =
@@ -172,7 +171,7 @@ pub fn create_fork(
         &uuid::Uuid::new_v4().to_string()[..6]
     );
 
-    let fork_meta_dir = repo_root.join(".relay/forks").join(&fork_id);
+    let fork_meta_dir = repo_root.join(".jaunt/forks").join(&fork_id);
     fs::create_dir_all(&fork_meta_dir)?;
 
     // Save raw baseline patches for safety / inspection
@@ -189,10 +188,10 @@ pub fn create_fork(
     let wt_base = opts
         .worktree_root
         .clone()
-        .unwrap_or_else(|| repo_root.join(".relay/worktrees").join(&fork_id));
+        .unwrap_or_else(|| repo_root.join(".jaunt/worktrees").join(&fork_id));
     fs::create_dir_all(&wt_base)?;
 
-    // Unique labels even when racing two instances of the same harness (e.g., `relay fork codex codex`)
+    // Unique labels even when racing two instances of the same harness (e.g., `jaunt fork codex codex`)
     let (label_a, label_b) = if opts.harness_a == opts.harness_b {
         (
             format!("{}-a", opts.harness_a.slug()),
@@ -205,8 +204,8 @@ pub fn create_fork(
         )
     };
 
-    let branch_a = format!("relay/{}/{}", fork_id, label_a);
-    let branch_b = format!("relay/{}/{}", fork_id, label_b);
+    let branch_a = format!("jaunt/{}/{}", fork_id, label_a);
+    let branch_b = format!("jaunt/{}/{}", fork_id, label_b);
     let wt_a = wt_base.join(&label_a);
     let wt_b = wt_base.join(&label_b);
 
@@ -251,9 +250,11 @@ pub fn create_fork(
     // Build compacted bundle (or minimal git-state bundle if no prior session existed)
     let base_bundle = match source_bundle {
         Some(raw) => {
-            let mut c_opts = CompactOptions::default();
-            c_opts.budget_tokens = opts.budget_tokens;
-            c_opts.attach_git_diff = true;
+            let c_opts = CompactOptions {
+                budget_tokens: opts.budget_tokens,
+                attach_git_diff: true,
+                ..Default::default()
+            };
             let mut b = raw.clone();
             if b.cwd.as_os_str().is_empty() {
                 b.cwd = repo_root.clone();
@@ -261,15 +262,17 @@ pub fn create_fork(
             compact_bundle(&b, &c_opts)
         }
         None => {
-            let mut synth = RelayBundle::new(
+            let mut synth = JauntBundle::new(
                 opts.harness_a,
                 format!("fork-{}", fork_id),
                 repo_root.clone(),
             );
             synth.git_branch = base_branch.clone();
-            let mut c_opts = CompactOptions::default();
-            c_opts.budget_tokens = opts.budget_tokens;
-            c_opts.attach_git_diff = true;
+            let c_opts = CompactOptions {
+                budget_tokens: opts.budget_tokens,
+                attach_git_diff: true,
+                ..Default::default()
+            };
             compact_bundle(&synth, &c_opts)
         }
     };
@@ -312,13 +315,13 @@ pub fn create_fork(
 
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
     fs::write(fork_meta_dir.join("manifest.json"), &manifest_bytes)?;
-    fs::write(repo_root.join(".relay/forks/latest"), fork_id.as_bytes())?;
+    fs::write(repo_root.join(".jaunt/forks/latest"), fork_id.as_bytes())?;
 
     Ok(manifest)
 }
 
 fn emit_slot_session(
-    base_bundle: &RelayBundle,
+    base_bundle: &JauntBundle,
     label: &str,
     harness: Harness,
     branch: &str,
@@ -334,8 +337,8 @@ fn emit_slot_session(
     let handoff_md = render_handoff_markdown(&slot_bundle, &slot_bundle.state);
     fs::write(&handoff_path, &handoff_md)?;
 
-    // Also place `.relay-handoff.md` right inside the worktree (ignored via .git/info/exclude)
-    let _ = fs::write(worktree_path.join(".relay-handoff.md"), &handoff_md);
+    // Also place `.jaunt-handoff.md` right inside the worktree (ignored via .git/info/exclude)
+    let _ = fs::write(worktree_path.join(".jaunt-handoff.md"), &handoff_md);
 
     // Emit native session file into harness store (or fork meta dir if harness root not set)
     let emit = emit_session(&slot_bundle, ExportTarget::Harness(harness), None, roots)?;
@@ -436,7 +439,7 @@ fn git_apply_stdin(cwd: &Path, args: &[&str], patch: &[u8]) -> Result<()> {
 /// Load a fork manifest by ID or `"latest"`.
 pub fn load_manifest(repo_dir: &Path, fork_id: Option<&str>) -> Result<ForkManifest> {
     let repo_root = resolve_git_root(repo_dir)?;
-    let forks_dir = repo_root.join(".relay/forks");
+    let forks_dir = repo_root.join(".jaunt/forks");
     let resolved_id = match fork_id {
         Some(id) if !id.is_empty() && id != "latest" => id.to_string(),
         _ => {
@@ -444,7 +447,7 @@ pub fn load_manifest(repo_dir: &Path, fork_id: Option<&str>) -> Result<ForkManif
             if latest_path.exists() {
                 fs::read_to_string(&latest_path)?.trim().to_string()
             } else {
-                // Find most recent directory in .relay/forks
+                // Find most recent directory in .jaunt/forks
                 let mut dirs: Vec<String> = fs::read_dir(&forks_dir)
                     .into_iter()
                     .flatten()
@@ -454,7 +457,7 @@ pub fn load_manifest(repo_dir: &Path, fork_id: Option<&str>) -> Result<ForkManif
                     .collect();
                 dirs.sort();
                 dirs.pop()
-                    .context("no active relay forks found in this repository; run `relay fork <harnessA> <harnessB>` first")?
+                    .context("no active jaunt forks found in this repository; run `jaunt fork <harnessA> <harnessB>` first")?
             }
         }
     };
@@ -538,7 +541,7 @@ fn inspect_slot(
             continue;
         }
         let path = parts[2].trim().to_string();
-        if is_relay_internal_path(&path) {
+        if is_jaunt_internal_path(&path) {
             continue;
         }
         seen_paths.insert(path.clone());
@@ -564,7 +567,7 @@ fn inspect_slot(
     .unwrap_or_default();
     for entry in untracked_raw.split(|&b| b == 0).filter(|s| !s.is_empty()) {
         let path = String::from_utf8_lossy(entry).into_owned();
-        if is_relay_internal_path(&path) || seen_paths.contains(&path) {
+        if is_jaunt_internal_path(&path) || seen_paths.contains(&path) {
             continue;
         }
         let full = slot.worktree_path.join(&path);
@@ -612,10 +615,10 @@ fn run_test_command(cwd: &Path, slot_label: &str, cmd: &str) -> Result<TestRunSu
     let start = Instant::now();
     let mut command = Command::new("sh");
     command.args(["-c", cmd]).current_dir(cwd);
-    command.env("RELAY_WORKTREE_SLOT", slot_label);
+    command.env("JAUNT_WORKTREE_SLOT", slot_label);
     // Prevent parallel Cargo test runs across forked worktrees from colliding on a shared CARGO_TARGET_DIR!
     if let Some(shared_target) = std::env::var_os("CARGO_TARGET_DIR") {
-        let isolated = PathBuf::from(shared_target).join(format!("relay-slot-{}", slot_label));
+        let isolated = PathBuf::from(shared_target).join(format!("jaunt-slot-{}", slot_label));
         command.env("CARGO_TARGET_DIR", isolated);
     }
     let out = command.output().with_context(|| {
@@ -717,7 +720,7 @@ fn pick_recommendation(a: &SlotComparison, b: &SlotComparison) -> (Option<String
             } else {
                 (
                     None,
-                    "run `relay compare --test-cmd \"<cmd>\"` to score automatically, or `--apply <a|b>` to merge".to_string(),
+                    "run `jaunt compare --test-cmd \"<cmd>\"` to score automatically, or `--apply <a|b|auto>` to merge".to_string(),
                 )
             }
         }
@@ -791,7 +794,7 @@ pub fn apply_winner(
         .split(|&b| b == 0)
         .filter(|s| !s.is_empty())
         .map(|s| String::from_utf8_lossy(s).into_owned())
-        .filter(|p| !is_relay_internal_path(p))
+        .filter(|p| !is_jaunt_internal_path(p))
         .collect();
 
     // 3. Backup primary tracked diff before resetting so we can roll back on any apply error
@@ -875,7 +878,7 @@ pub fn apply_winner(
 /// Remove one fork (or all forks when `all == true`) along with git worktrees and temporary branches.
 pub fn cleanup_forks(repo_dir: &Path, fork_id: Option<&str>, all: bool) -> Result<CleanupReport> {
     let repo_root = resolve_git_root(repo_dir)?;
-    let forks_dir = repo_root.join(".relay/forks");
+    let forks_dir = repo_root.join(".jaunt/forks");
     if !forks_dir.exists() {
         return Ok(CleanupReport {
             removed_forks: Vec::new(),
@@ -916,7 +919,7 @@ pub fn cleanup_forks(repo_dir: &Path, fork_id: Option<&str>, all: bool) -> Resul
                 }
             }
         }
-        let wt_group = repo_root.join(".relay/worktrees").join(&id);
+        let wt_group = repo_root.join(".jaunt/worktrees").join(&id);
         if wt_group.exists() {
             let _ = fs::remove_dir_all(&wt_group);
         }
@@ -971,11 +974,17 @@ fn remove_worktree_and_branch(repo_root: &Path, wt_path: &Path, branch: &str) ->
 
 pub fn resolve_git_root(dir: &Path) -> Result<PathBuf> {
     let out = git_stdout(dir, &["rev-parse", "--show-toplevel"])
-        .context("not inside a git repository (required for `relay fork` / `relay compare`)")?;
+        .context("not inside a git repository (required for `jaunt fork` / `jaunt compare`)")?;
     Ok(PathBuf::from(out.trim()))
 }
 
-fn ensure_relay_git_exclude(repo_root: &Path) -> Result<()> {
+pub(crate) fn try_exclude_jaunt_in_repo(dir: &Path) {
+    if let Ok(repo_root) = resolve_git_root(dir) {
+        let _ = ensure_jaunt_git_exclude(&repo_root);
+    }
+}
+
+fn ensure_jaunt_git_exclude(repo_root: &Path) -> Result<()> {
     let common_dir_str = git_stdout(repo_root, &["rev-parse", "--git-common-dir"])?;
     let common_dir = PathBuf::from(common_dir_str.trim());
     let abs_common = if common_dir.is_absolute() {
@@ -988,7 +997,7 @@ fn ensure_relay_git_exclude(repo_root: &Path) -> Result<()> {
     let exclude_path = info_dir.join("exclude");
     let existing = fs::read_to_string(&exclude_path).unwrap_or_default();
     let mut to_append = String::new();
-    for pattern in [".relay/", ".relay-handoff.md"] {
+    for pattern in [".jaunt/", ".jaunt-handoff.md"] {
         if !existing.lines().any(|l| l.trim() == pattern) {
             to_append.push_str(pattern);
             to_append.push('\n');
@@ -1007,8 +1016,12 @@ fn ensure_relay_git_exclude(repo_root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn is_relay_internal_path(p: &str) -> bool {
-    p == ".relay"
+fn is_jaunt_internal_path(p: &str) -> bool {
+    p == ".jaunt"
+        || p.starts_with(".jaunt/")
+        || p == ".jaunt-handoff.md"
+        || p.ends_with("/.jaunt-handoff.md")
+        || p == ".relay"
         || p.starts_with(".relay/")
         || p == ".relay-handoff.md"
         || p.ends_with("/.relay-handoff.md")
@@ -1025,7 +1038,7 @@ fn snapshot_dirty_file_hashes(wt: &Path) -> Result<BTreeMap<String, u64>> {
         let rel = line[3..].trim();
         // Handle rename syntax `old -> new`
         let rel = rel.rsplit(" -> ").next().unwrap_or(rel);
-        if is_relay_internal_path(rel) {
+        if is_jaunt_internal_path(rel) {
             continue;
         }
         let full = wt.join(rel);

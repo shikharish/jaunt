@@ -1,23 +1,24 @@
 use crate::compact::render_handoff_markdown;
-use crate::ir::RelayBundle;
+use crate::ir::JauntBundle;
 use crate::parsers::EmitResult;
 use anyhow::{Context, Result};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The complete text handoff: the header relay computed during compaction (full or slim) followed
+/// The complete text handoff: the header jaunt computed during compaction (full or slim) followed
 /// by the kept turns, with each tool call's command and each tool result.
-pub fn render_full_markdown(bundle: &RelayBundle) -> String {
+pub fn render_full_markdown(bundle: &JauntBundle) -> String {
     let mut md = bundle
         .turns
         .first()
-        .filter(|t| crate::compact::is_relay_handoff_text(&t.text))
+        .filter(|t| crate::compact::is_jaunt_handoff_text(&t.text))
         .map(|t| t.text.clone())
         .unwrap_or_else(|| render_handoff_markdown(bundle, &bundle.state));
     let tail: Vec<_> = bundle
         .turns
         .iter()
-        .filter(|t| !crate::compact::is_relay_handoff_text(&t.text))
+        .filter(|t| !crate::compact::is_jaunt_handoff_text(&t.text))
         .collect();
     if !tail.is_empty() {
         md.push_str("\n## Recent Active Turns\n");
@@ -58,13 +59,36 @@ pub fn render_full_markdown(bundle: &RelayBundle) -> String {
 }
 
 pub fn write_markdown(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     new_session_id: &str,
     out_override: Option<&Path>,
 ) -> Result<EmitResult> {
+    let md = render_full_markdown(bundle);
+
+    if out_override == Some(Path::new("-")) {
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(md.as_bytes())
+            .context("failed to write markdown handoff to stdout")?;
+        stdout.flush()?;
+        return Ok(EmitResult {
+            target: "markdown".to_string(),
+            session_id: new_session_id.to_string(),
+            output_path: PathBuf::from("-"),
+            bytes_written: md.len(),
+            resume_command: String::new(),
+            launch_binary: None,
+            launch_args: Vec::new(),
+            binary_installed: true,
+        });
+    }
+
     let out_path = match out_override {
         Some(p) => p.to_path_buf(),
-        None => PathBuf::from(format!(".relay/handoff-{}.md", &new_session_id[..8])),
+        None => {
+            crate::fork::try_exclude_jaunt_in_repo(Path::new("."));
+            PathBuf::from(format!(".jaunt/handoff-{}.md", &new_session_id[..8]))
+        }
     };
 
     if let Some(parent) = out_path.parent()
@@ -73,8 +97,6 @@ pub fn write_markdown(
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
-
-    let md = render_full_markdown(bundle);
 
     fs::write(&out_path, md.as_bytes())
         .with_context(|| format!("failed to write '{}'", out_path.display()))?;
@@ -93,13 +115,37 @@ pub fn write_markdown(
 }
 
 pub fn write_json(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     new_session_id: &str,
     out_override: Option<&Path>,
 ) -> Result<EmitResult> {
+    let bytes = serde_json::to_vec_pretty(bundle)?;
+
+    if out_override == Some(Path::new("-")) {
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(&bytes)
+            .context("failed to write bundle JSON to stdout")?;
+        stdout.write_all(b"\n")?;
+        stdout.flush()?;
+        return Ok(EmitResult {
+            target: "json".to_string(),
+            session_id: new_session_id.to_string(),
+            output_path: PathBuf::from("-"),
+            bytes_written: bytes.len(),
+            resume_command: String::new(),
+            launch_binary: None,
+            launch_args: Vec::new(),
+            binary_installed: true,
+        });
+    }
+
     let out_path = match out_override {
         Some(p) => p.to_path_buf(),
-        None => PathBuf::from(format!(".relay/bundle-{}.json", &new_session_id[..8])),
+        None => {
+            crate::fork::try_exclude_jaunt_in_repo(Path::new("."));
+            PathBuf::from(format!(".jaunt/bundle-{}.json", &new_session_id[..8]))
+        }
     };
 
     if let Some(parent) = out_path.parent()
@@ -109,7 +155,6 @@ pub fn write_json(
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
 
-    let bytes = serde_json::to_vec_pretty(bundle)?;
     fs::write(&out_path, &bytes)
         .with_context(|| format!("failed to write '{}'", out_path.display()))?;
 
@@ -119,7 +164,7 @@ pub fn write_json(
         session_id: new_session_id.to_string(),
         output_path: out_path,
         bytes_written: bytes.len(),
-        resume_command: format!("relay to <target> --from '{}'", out_str),
+        resume_command: format!("jaunt to <target> --from '{}'", out_str),
         launch_binary: None,
         launch_args: Vec::new(),
         binary_installed: true,

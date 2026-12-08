@@ -1,19 +1,21 @@
 [package]
-name = "relay"
+name = "jaunt"
 version = "0.1.0"
 edition = "2024"
 description = "Move a coding-agent session between Claude Code, Codex, Pi, OpenCode and Antigravity, cut to a token budget without model calls."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/shikharish/jaunt"
+homepage = "https://shikharsoni.com/jaunt/"
 keywords = ["cli", "ai-agents", "claude-code", "codex", "devtools"]
 categories = ["command-line-utilities", "development-tools"]
 
 [lib]
-name = "relay"
+name = "jaunt"
 path = "src/lib.rs"
 
 [[bin]]
-name = "relay"
+name = "jaunt"
 path = "src/main.rs"
 
 [dependencies]

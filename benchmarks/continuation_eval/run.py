@@ -2,10 +2,10 @@
 """Continuation eval: can a fresh model pick up the work from a compacted handoff?
 
 For each real session:
-  1. QUESTIONS  - a strong model reads a neutral full rendering of the session (not relay's view) and
+  1. QUESTIONS  - a strong model reads a neutral full rendering of the session (not jaunt's view) and
                   writes 6 questions a new agent must answer to continue, with short answer keys.
   2. CONTEXTS   - the session is cut down to the same token budget three ways:
-                    relay   : `relay to markdown --budget B --no-git` (deterministic, no model calls)
+                    jaunt   : `jaunt to markdown --budget B --no-git` (deterministic, no model calls)
                     tail    : the newest part of the neutral rendering that fits the budget
                     summary : a strong model writes its own handoff from the full rendering (fits the budget)
   3. ANSWERS    - a fresh model sees ONLY one context and answers the questions ("unknown" if absent).
@@ -30,9 +30,9 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RELAY = pathlib.Path(os.environ.get("RELAY_BIN", ROOT / "target/release/relay"))
-RELAY_OLD = os.environ.get("RELAY_OLD_BIN")  # optional: also score an older relay build as "relay_old"
-STRATEGIES = ["relay"] + (["relay_old"] if RELAY_OLD else []) + ["tail", "summary"]
+JAUNT = pathlib.Path(os.environ.get("JAUNT_BIN") or os.environ.get("RELAY_BIN", ROOT / "target/release/jaunt"))
+JAUNT_OLD = os.environ.get("JAUNT_OLD_BIN") or os.environ.get("RELAY_OLD_BIN")  # optional: also score an older build
+STRATEGIES = ["jaunt"] + (["jaunt_old"] if JAUNT_OLD else []) + ["tail", "summary"]
 REPS = int(os.environ.get("EVAL_REPS", "1"))
 STRONG = "anthropic/claude-opus-5-5"
 ANSWERER = "anthropic/claude-sonnet-5-5"
@@ -168,23 +168,23 @@ def prepare(sess, work, budget):
     if not full.exists():
         full.write_text(fit_render(render_neutral(sess["f"]), RENDER_CAP))
     cap = budget * CHARS_PER_TOKEN
-    # relay
-    relay_md = d / "ctx_relay.md"
+    # jaunt
+    jaunt_md = d / "ctx_jaunt.md"
     t0 = time.perf_counter()
-    subprocess.run([str(RELAY), "to", "markdown", "--from", sess["f"], "--budget", str(budget), "--no-git",
-                    "--out", str(relay_md)], check=True, capture_output=True, cwd="/tmp")
-    relay_ms = (time.perf_counter() - t0) * 1000
-    if RELAY_OLD and not (d / "ctx_relay_old.md").exists():
-        subprocess.run([RELAY_OLD, "to", "markdown", "--from", sess["f"], "--budget", str(budget), "--no-git",
-                        "--out", str(d / "ctx_relay_old.md")], check=True, capture_output=True, cwd="/tmp")
+    subprocess.run([str(JAUNT), "to", "markdown", "--from", sess["f"], "--budget", str(budget), "--no-git",
+                    "--out", str(jaunt_md)], check=True, capture_output=True, cwd="/tmp")
+    jaunt_ms = (time.perf_counter() - t0) * 1000
+    if JAUNT_OLD and not (d / "ctx_jaunt_old.md").exists():
+        subprocess.run([JAUNT_OLD, "to", "markdown", "--from", sess["f"], "--budget", str(budget), "--no-git",
+                        "--out", str(d / "ctx_jaunt_old.md")], check=True, capture_output=True, cwd="/tmp")
     # tail (newest part of the neutral rendering)
     full_uncapped = render_neutral(sess["f"])
     (d / "ctx_tail.md").write_text(full_uncapped[-cap:])
-    return sid, d, relay_ms
+    return sid, d, jaunt_ms
 
 
 def run_session(sess, work, budget):
-    sid, d, relay_ms = prepare(sess, work, budget)
+    sid, d, jaunt_ms = prepare(sess, work, budget)
     res = {"id": sid, "harness": sess["h"], "kind": sess.get("kind", ""), "orig_tokens": sess.get("tok")}
     qf = d / "questions.json"
     if not qf.exists():
@@ -199,7 +199,7 @@ def run_session(sess, work, budget):
         sf.write_text(out)
         (d / "summary_secs.txt").write_text(f"{secs:.1f}")
     res["summary_secs"] = float((d / "summary_secs.txt").read_text())
-    res["relay_ms"] = round(relay_ms, 1)
+    res["jaunt_ms"] = round(jaunt_ms, 1)
     # cap every context to the same budget (only matters if the summarizer overshoots)
     cap = budget * CHARS_PER_TOKEN
     for s in STRATEGIES:
@@ -282,7 +282,7 @@ def main():
             out[f"{s}_score_pct"] = round(100 * sum(vals) / len(vals), 1) if vals else None
             toks = sorted(r[f"{s}_tokens"] for r in rows)
             out[f"{s}_median_tokens"] = toks[len(toks) // 2] if toks else None
-        out["relay_median_ms"] = sorted(r["relay_ms"] for r in rows)[len(rows) // 2] if rows else None
+        out["jaunt_median_ms"] = sorted(r["jaunt_ms"] for r in rows)[len(rows) // 2] if rows else None
         out["summary_median_secs"] = sorted(r["summary_secs"] for r in rows)[len(rows) // 2] if rows else None
         return out
 

@@ -1,5 +1,5 @@
 use clap::Parser;
-use relay::cli::{Cli, run};
+use jaunt::cli::{Cli, run};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

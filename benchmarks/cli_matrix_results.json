@@ -1,13 +1,13 @@
 {
- "generated_at": "2026-12-08T17:25:04+0530",
- "passed": 36,
- "total": 36,
+ "generated_at": "2026-12-08T18:05:05+0530",
+ "passed": 37,
+ "total": 37,
  "results": [
   {
    "case": "version",
    "exit": 0,
    "ok": true,
-   "ms": 5,
+   "ms": 3,
    "notes": [],
    "stderr": ""
   },
@@ -15,7 +15,7 @@
    "case": "help",
    "exit": 0,
    "ok": true,
-   "ms": 5,
+   "ms": 3,
    "notes": [],
    "stderr": ""
   },
@@ -23,7 +23,7 @@
    "case": "to codex json",
    "exit": 0,
    "ok": true,
-   "ms": 14,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -31,7 +31,7 @@
    "case": "to claude",
    "exit": 0,
    "ok": true,
-   "ms": 12,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -39,7 +39,7 @@
    "case": "to pi",
    "exit": 0,
    "ok": true,
-   "ms": 13,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -47,7 +47,7 @@
    "case": "to opencode",
    "exit": 0,
    "ok": true,
-   "ms": 23,
+   "ms": 17,
    "notes": [],
    "stderr": ""
   },
@@ -55,7 +55,7 @@
    "case": "to agy",
    "exit": 0,
    "ok": true,
-   "ms": 38,
+   "ms": 14,
    "notes": [],
    "stderr": ""
   },
@@ -63,7 +63,15 @@
    "case": "to markdown",
    "exit": 0,
    "ok": true,
-   "ms": 12,
+   "ms": 10,
+   "notes": [],
+   "stderr": ""
+  },
+  {
+   "case": "to markdown stdout",
+   "exit": 0,
+   "ok": true,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -71,7 +79,7 @@
    "case": "to json",
    "exit": 0,
    "ok": true,
-   "ms": 13,
+   "ms": 10,
    "notes": [],
    "stderr": ""
   },
@@ -79,7 +87,7 @@
    "case": "bundle json back to pi",
    "exit": 0,
    "ok": true,
-   "ms": 14,
+   "ms": 10,
    "notes": [],
    "stderr": ""
   },
@@ -87,7 +95,7 @@
    "case": "dry run writes nothing",
    "exit": 0,
    "ok": true,
-   "ms": 13,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -95,7 +103,7 @@
    "case": "no git",
    "exit": 0,
    "ok": true,
-   "ms": 7,
+   "ms": 5,
    "notes": [],
    "stderr": ""
   },
@@ -103,7 +111,7 @@
    "case": "huge budget",
    "exit": 0,
    "ok": true,
-   "ms": 13,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -111,7 +119,7 @@
    "case": "tiny budget",
    "exit": 0,
    "ok": true,
-   "ms": 12,
+   "ms": 10,
    "notes": [],
    "stderr": ""
   },
@@ -119,7 +127,7 @@
    "case": "budget 0",
    "exit": 0,
    "ok": true,
-   "ms": 13,
+   "ms": 10,
    "notes": [],
    "stderr": ""
   },
@@ -127,7 +135,7 @@
    "case": "missing file",
    "exit": 1,
    "ok": true,
-   "ms": 6,
+   "ms": 4,
    "notes": [],
    "stderr": ""
   },
@@ -135,7 +143,7 @@
    "case": "empty file",
    "exit": 1,
    "ok": true,
-   "ms": 5,
+   "ms": 3,
    "notes": [],
    "stderr": ""
   },
@@ -143,7 +151,7 @@
    "case": "random bytes",
    "exit": 1,
    "ok": true,
-   "ms": 5,
+   "ms": 3,
    "notes": [],
    "stderr": ""
   },
@@ -151,7 +159,7 @@
    "case": "bad target",
    "exit": 2,
    "ok": true,
-   "ms": 4,
+   "ms": 3,
    "notes": [],
    "stderr": ""
   },
@@ -159,7 +167,7 @@
    "case": "out dir created",
    "exit": 0,
    "ok": true,
-   "ms": 13,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -167,7 +175,7 @@
    "case": "unwritable out",
    "exit": 1,
    "ok": true,
-   "ms": 11,
+   "ms": 9,
    "notes": [],
    "stderr": ""
   },
@@ -175,7 +183,7 @@
    "case": "inspect",
    "exit": 0,
    "ok": true,
-   "ms": 20,
+   "ms": 14,
    "notes": [],
    "stderr": ""
   },
@@ -183,7 +191,7 @@
    "case": "inspect json",
    "exit": 0,
    "ok": true,
-   "ms": 18,
+   "ms": 15,
    "notes": [],
    "stderr": ""
   },
@@ -191,7 +199,7 @@
    "case": "stats alias",
    "exit": 0,
    "ok": true,
-   "ms": 19,
+   "ms": 14,
    "notes": [],
    "stderr": ""
   },
@@ -199,7 +207,7 @@
    "case": "watch once",
    "exit": 0,
    "ok": true,
-   "ms": 5,
+   "ms": 4,
    "notes": [],
    "stderr": ""
   },
@@ -207,7 +215,7 @@
    "case": "list all json",
    "exit": 0,
    "ok": true,
-   "ms": 5,
+   "ms": 4,
    "notes": [],
    "stderr": ""
   },
@@ -215,7 +223,7 @@
    "case": "list repo",
    "exit": 0,
    "ok": true,
-   "ms": 6,
+   "ms": 4,
    "notes": [],
    "stderr": ""
   },
@@ -223,7 +231,7 @@
    "case": "doctor json",
    "exit": 0,
    "ok": true,
-   "ms": 5,
+   "ms": 3,
    "notes": [],
    "stderr": ""
   },
@@ -231,7 +239,7 @@
    "case": "auto-discover session for repo",
    "exit": 0,
    "ok": true,
-   "ms": 11,
+   "ms": 10,
    "notes": [],
    "stderr": ""
   },
@@ -239,7 +247,7 @@
    "case": "no session for empty dir",
    "exit": 1,
    "ok": true,
-   "ms": 5,
+   "ms": 4,
    "notes": [],
    "stderr": ""
   },
@@ -247,7 +255,7 @@
    "case": "fork",
    "exit": 0,
    "ok": true,
-   "ms": 89,
+   "ms": 67,
    "notes": [],
    "stderr": ""
   },
@@ -255,7 +263,7 @@
    "case": "compare",
    "exit": 0,
    "ok": true,
-   "ms": 42,
+   "ms": 32,
    "notes": [],
    "stderr": ""
   },
@@ -263,7 +271,7 @@
    "case": "compare apply + cleanup",
    "exit": 0,
    "ok": true,
-   "ms": 122,
+   "ms": 82,
    "notes": [],
    "stderr": ""
   },
@@ -271,7 +279,7 @@
    "case": "cleanup all (nothing left)",
    "exit": 0,
    "ok": true,
-   "ms": 13,
+   "ms": 10,
    "notes": [],
    "stderr": ""
   },
@@ -279,7 +287,7 @@
    "case": "fork outside git",
    "exit": 1,
    "ok": true,
-   "ms": 9,
+   "ms": 7,
    "notes": [],
    "stderr": ""
   },
@@ -287,7 +295,7 @@
    "case": "compare with no fork",
    "exit": 1,
    "ok": true,
-   "ms": 9,
+   "ms": 7,
    "notes": [],
    "stderr": ""
   }

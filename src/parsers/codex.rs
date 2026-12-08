@@ -1,5 +1,5 @@
 use crate::ir::{
-    Harness, RelayBundle, Role, ToolCall, ToolKind, ToolResult, Turn, estimate_json_tokens,
+    Harness, JauntBundle, Role, ToolCall, ToolKind, ToolResult, Turn, estimate_json_tokens,
 };
 use crate::parsers::{
     DiscoveredSession, EmitResult, HarnessRoots, cwd_matches_repo, file_mtime_epoch,
@@ -284,7 +284,7 @@ fn parse_codex_exit_code(output: &str) -> Option<i32> {
     crate::compact::detect_exit_code(output)
 }
 
-pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
+pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
     let (records, warnings) = parse_jsonl_records(bytes, parse_line);
 
     let default_id = source_path
@@ -292,7 +292,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    let mut bundle = RelayBundle::new(Harness::Codex, default_id, PathBuf::new());
+    let mut bundle = JauntBundle::new(Harness::Codex, default_id, PathBuf::new());
     bundle.parse_warnings = warnings;
 
     let mut call_meta: HashMap<String, (String, ToolKind)> = HashMap::new();
@@ -405,7 +405,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
 }
 
 pub fn write(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     new_session_id: &str,
     out_override: Option<&Path>,
     roots: &HarnessRoots,
@@ -417,7 +417,7 @@ pub fn write(
             let base = roots
                 .codex_sessions_dir
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(".relay/sessions/codex"));
+                .unwrap_or_else(|| PathBuf::from(".jaunt/sessions/codex"));
             base.join(now.format("%Y/%m/%d").to_string()).join(format!(
                 "rollout-{}-{}.jsonl",
                 now.format("%Y-%m-%dT%H-%M-%S"),
@@ -454,7 +454,7 @@ pub fn write(
             "id": new_session_id,
             "timestamp": now_iso,
             "cwd": cwd_str,
-            "originator": "relay",
+            "originator": "jaunt",
             "cli_version": "0.1.0",
             "git": {
                 "branch": bundle.git_branch.clone().unwrap_or_default()
@@ -479,7 +479,7 @@ pub fn write(
         let ts = turn.timestamp.clone().unwrap_or_else(|| now_iso.clone());
 
         // No reasoning items: real reasoning items carry encrypted content issued by the provider,
-        // which relay cannot produce. Reasoning from the old session is left out.
+        // which jaunt cannot produce. Reasoning from the old session is left out.
         if !turn.text.trim().is_empty() {
             let (role_str, text_type) = match turn.role {
                 Role::User => ("user", "input_text"),

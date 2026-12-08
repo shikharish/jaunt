@@ -1,5 +1,5 @@
 use crate::ir::{
-    Harness, RelayBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
+    Harness, JauntBundle, Role, ToolCall, ToolKind, ToolResult, Turn, TurnUsage,
     estimate_json_tokens,
 };
 use crate::parsers::{
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// 1. Single-file OpenCode session export JSON (`{ "info": {...}, "messages": [...] }`), OR
 /// 2. OpenCode storage session JSON (`storage/session/<proj>/<ses_id>.json`) automatically joining
 ///    sibling `storage/message/<ses_id>/*.json` and `storage/part/<msg_id>/*.json` if present.
-pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
+pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
     let val: Value = serde_json::from_slice(bytes).context("invalid OpenCode session JSON")?;
 
     let default_id = source_path
@@ -37,7 +37,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
         .map(PathBuf::from)
         .unwrap_or_default();
 
-    let mut bundle = RelayBundle::new(Harness::OpenCode, session_id.clone(), cwd);
+    let mut bundle = JauntBundle::new(Harness::OpenCode, session_id.clone(), cwd);
     if let Some(created) = info
         .get("time")
         .and_then(|t| t.get("created"))
@@ -120,7 +120,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
     Ok(bundle)
 }
 
-fn ingest_opencode_message(entry: &Value, bundle: &mut RelayBundle) {
+fn ingest_opencode_message(entry: &Value, bundle: &mut JauntBundle) {
     let info = entry.get("info").unwrap_or(entry);
     let role_str = info
         .get("role")
@@ -376,7 +376,7 @@ pub fn opencode_project_id(cwd: &Path) -> String {
 /// session names a model its providers don't have (e.g. an Antigravity model), so: keep the model of
 /// an OpenCode source session; otherwise use OpenCode's configured default (`model` in
 /// opencode.json); otherwise map Claude/GPT model names to their provider; otherwise fall back.
-fn opencode_model(bundle: &RelayBundle) -> (String, String) {
+fn opencode_model(bundle: &JauntBundle) -> (String, String) {
     let split = |m: &str| {
         m.split_once('/')
             .map(|(p, id)| (p.to_string(), id.to_string()))
@@ -422,7 +422,7 @@ fn opencode_model(bundle: &RelayBundle) -> (String, String) {
 /// Writes an `opencode export`-compatible JSON document (OpenCode 1.x stores sessions in SQLite,
 /// so the supported way in is `opencode import <file>`; the resume command does exactly that).
 pub fn write(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     _new_session_id: &str,
     out_override: Option<&Path>,
     roots: &HarnessRoots,
@@ -444,8 +444,8 @@ pub fn write(
             let base = roots
                 .opencode_storage_dir
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(".relay/sessions/opencode"));
-            base.join("relay-imports").join(format!("{}.json", ses_id))
+                .unwrap_or_else(|| PathBuf::from(".jaunt/sessions/opencode"));
+            base.join("jaunt-imports").join(format!("{}.json", ses_id))
         }
     };
     if let Some(parent) = out_path.parent() {
@@ -505,7 +505,7 @@ pub fn write(
     let mut counter: u64 = 0;
     for turn in &bundle.turns {
         // OpenCode has only `user` and `assistant` messages; tool results live inside the
-        // assistant's `tool` part, and relay's system handoff becomes a user message.
+        // assistant's `tool` part, and jaunt's system handoff becomes a user message.
         let is_user = matches!(turn.role, Role::User | Role::System);
         let ts = next_ts();
         counter += 1;
@@ -554,7 +554,7 @@ pub fn write(
         } else {
             for tr in orphan_results {
                 let call_id = if tr.tool_call_id.is_empty() {
-                    format!("relay_orphan_{}", counter)
+                    format!("jaunt_orphan_{}", counter)
                 } else {
                     tr.tool_call_id.clone()
                 };
@@ -596,7 +596,7 @@ pub fn write(
                         "parts": [{
                             "id": opencode_id("prt", false, base_ms, 0), "sessionID": ses_id,
                             "messageID": uid, "type": "text",
-                            "text": "[relay] Continue the session below.",
+                            "text": "[jaunt] Continue the session below.",
                         }],
                     }));
                         last_user_id = Some(uid.clone());
@@ -627,18 +627,18 @@ pub fn write(
     let doc = json!({
         "info": {
             "id": ses_id,
-            "slug": format!("relay-{}", short.to_ascii_lowercase()),
+            "slug": format!("jaunt-{}", short.to_ascii_lowercase()),
             "projectID": opencode_project_id(&bundle.cwd),
             "directory": cwd_str,
             "path": "",
             "title": if bundle.state.current_goal.is_empty() {
-                "Relay handoff".to_string()
+                "Jaunt handoff".to_string()
             } else {
                 crate::ir::preview_label(&bundle.state.current_goal, 72)
             },
             "agent": "build",
             "model": { "id": model_id, "providerID": provider_id },
-            "version": "relay",
+            "version": "jaunt",
             "cost": 0,
             "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
             "time": { "created": base_ms, "updated": now_ms },
@@ -650,7 +650,7 @@ pub fn write(
     fs::write(&out_path, &serialized)
         .with_context(|| format!("failed to write '{}'", out_path.display()))?;
 
-    let bin = Harness::OpenCode.binary_name();
+    let bin = opencode_bin();
     let out_str = out_path.to_string_lossy().into_owned();
     Ok(EmitResult {
         target: Harness::OpenCode.slug().to_string(),
@@ -662,18 +662,18 @@ pub fn write(
             out_str.replace('\'', "'\\''"),
             ses_id
         ),
-        launch_binary: Some(bin.to_string()),
-        launch_args: vec!["import".to_string(), out_str],
-        binary_installed: is_binary_installed(bin),
+        launch_binary: Some(bin.clone()),
+        launch_args: vec!["-s".to_string(), ses_id],
+        binary_installed: is_binary_installed(&bin),
     })
 }
 
-fn opencode_bin() -> String {
-    std::env::var("RELAY_OPENCODE_BIN").unwrap_or_else(|_| "opencode".to_string())
+pub(crate) fn opencode_bin() -> String {
+    std::env::var("JAUNT_OPENCODE_BIN").unwrap_or_else(|_| "opencode".to_string())
 }
 
 /// OpenCode 1.x stores sessions in SQLite (`opencode.db`). Its own `export` command is the stable
-/// way to read one, so relay asks it instead of depending on the database schema.
+/// way to read one, so jaunt asks it instead of depending on the database schema.
 pub fn export_via_cli(session_id: &str) -> Result<Vec<u8>> {
     let out = std::process::Command::new(opencode_bin())
         .args(["export", session_id])

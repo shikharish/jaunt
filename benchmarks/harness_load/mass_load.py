@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Mass load test: many real sessions -> relay -> each real harness, under strict API rules.
+"""Mass load test: many real sessions -> jaunt -> each real harness, under strict API rules.
 
-For every (session, target) pair: relay converts the session (default budget) into the target's
+For every (session, target) pair: jaunt converts the session (default budget) into the target's
 native format inside a throwaway HOME; the real CLI resumes it and sends one request to the local
 fake model, which checks the request against the structural rules the real APIs enforce (it answers
 400 like the real API when a rule is broken). Session text never leaves the machine and only counts
 are saved.
 
-A pair passes when relay succeeds, the CLI exits 0 with the mock's reply, the request breaks no API
+A pair passes when jaunt succeeds, the CLI exits 0 with the mock's reply, the request breaks no API
 rule, and the session's latest user message reaches the model.
 
 Usage: mass_load.py --sessions list.json --bin-dir DIR --out results.json [--jobs 8] [--budget 12000]
@@ -55,15 +55,15 @@ def one(sess, target, binary, budget, root):
     repo.mkdir()
     R.subprocess.run(["git", "init", "-q"], cwd=repo)
     mock = R.Mock(job / "mock")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("RELAY_", "PI_", "ANTHROPIC_", "OPENAI_", "CODEX_"))}
-    env.update({"HOME": str(home), "TERM": "xterm-256color", "NO_COLOR": "1", "RELAY_AGY_DIR": str(home / "agy")})
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("JAUNT_", "RELAY_", "PI_", "ANTHROPIC_", "OPENAI_", "CODEX_"))}
+    env.update({"HOME": str(home), "TERM": "xterm-256color", "NO_COLOR": "1", "JAUNT_AGY_DIR": str(home / "agy")})
     res = {"session": sess["id"], "kind": sess["kind"], "target": target}
     try:
         R.SETUP[target](home, mock.port, env)
-        code, out, err, ms = R.run([str(ROOT / "target/release/relay"), "to", target, "--from", sess["path"], "--repo",
+        code, out, err, ms = R.run([str(ROOT / "target/release/jaunt"), "to", target, "--from", sess["path"], "--repo",
                                     str(repo), "--budget", str(budget), "--no-git", "--json"], env, repo, timeout=120)
         if code != 0:
-            res.update(stage="relay", ok=False, error=err[-300:])
+            res.update(stage="jaunt", ok=False, error=err[-300:])
             return res
         j = json.loads(out)
         res["compacted_tokens"] = j["compaction"]["compacted_tokens"]
@@ -104,7 +104,7 @@ def main():
     ap.add_argument("--targets", default=",".join(TARGETS))
     args = ap.parse_args()
     sessions = json.load(open(args.sessions))
-    root = pathlib.Path(tempfile.mkdtemp(prefix="relay-mass-")).resolve()
+    root = pathlib.Path(tempfile.mkdtemp(prefix="jaunt-mass-")).resolve()
     bins = {t: R.which(t, args.bin_dir) for t in TARGETS}
     jobs = [(s, t) for s in sessions for t in args.targets.split(",")]
     results = []

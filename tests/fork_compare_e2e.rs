@@ -1,10 +1,10 @@
 mod common;
 
 use common::generate_synthetic_session;
-use relay::compact::{CompactOptions, compact_bundle, extract_state};
-use relay::fork::{ForkOptions, apply_winner, cleanup_forks, compare_fork, create_fork};
-use relay::ir::Harness;
-use relay::parsers::{HarnessRoots, parse_session_bytes};
+use jaunt::compact::{CompactOptions, compact_bundle, extract_state};
+use jaunt::fork::{ForkOptions, apply_winner, cleanup_forks, compare_fork, create_fork};
+use jaunt::ir::Harness;
+use jaunt::parsers::{HarnessRoots, parse_session_bytes};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -31,7 +31,7 @@ fn setup_dirty_git_repo() -> TempDir {
 
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.email", "dev@example.com"]);
-    git(root, &["config", "user.name", "Relay Test"]);
+    git(root, &["config", "user.name", "Jaunt Test"]);
 
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("assets")).unwrap();
@@ -119,9 +119,11 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
     let source_bundle = parse_session_bytes(Harness::ClaudeCode, &raw_bytes, None).unwrap();
 
     // Also verify git_diff attachment works cleanly with binary diffs!
-    let mut c_opts = CompactOptions::default();
-    c_opts.attach_git_diff = true;
-    c_opts.budget_tokens = 5_000;
+    let c_opts = CompactOptions {
+        attach_git_diff: true,
+        budget_tokens: 5_000,
+        ..Default::default()
+    };
     let compacted = compact_bundle(&source_bundle, &c_opts);
     let snap = compacted
         .state
@@ -132,13 +134,12 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
     assert!(snap.binary_files.iter().any(|b| b.contains("logo.bin")));
     assert!(snap.diff_hunks.contains("wip_arcswap_buggy"));
 
-    // 1. Run `relay fork claude codex` carrying dirty staged + unstaged + binary + untracked files
+    // 1. Run `jaunt fork claude codex` carrying dirty staged + unstaged + binary + untracked files
     let fork_opts = ForkOptions {
         harness_a: Harness::ClaudeCode,
         harness_b: Harness::Codex,
         budget_tokens: 5_000,
         worktree_root: None,
-        launch: false,
     };
     let manifest = create_fork(root, Some(&source_bundle), &fork_opts, &roots).unwrap();
     assert!(manifest.dirty_checkpoint);
@@ -146,11 +147,11 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
     assert!(manifest.carried_unstaged_bytes > 0);
     assert_eq!(manifest.carried_untracked_files.len(), 2);
 
-    // Primary repo git status must NOT show `.relay` as untracked
+    // Primary repo git status must NOT show `.jaunt` as untracked
     let primary_status = git(root, &["status", "--porcelain"]);
     assert!(
-        !primary_status.contains(".relay"),
-        ".relay leaked into primary git status:\n{}",
+        !primary_status.contains(".jaunt"),
+        ".jaunt leaked into primary git status:\n{}",
         primary_status
     );
 
@@ -185,7 +186,7 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
         // Native session file and handoff prompt exist
         assert!(slot.emit.output_path.exists());
         assert!(slot.handoff_path.exists());
-        assert!(wt.join(".relay-handoff.md").exists());
+        assert!(wt.join(".jaunt-handoff.md").exists());
     }
 
     // 2. Simulate model race:
@@ -208,7 +209,7 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
     )
     .unwrap();
 
-    // 3. Run `relay compare --test-cmd "sh tests/check.sh"`
+    // 3. Run `jaunt compare --test-cmd "sh tests/check.sh"`
     let cmp = compare_fork(root, Some(&manifest.fork_id), Some("sh tests/check.sh")).unwrap();
     assert!(cmp.slot_a.test_result.as_ref().unwrap().passed);
     assert!(!cmp.slot_b.test_result.as_ref().unwrap().passed);
@@ -265,7 +266,7 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
 
 #[test]
 fn cli_binary_smoke_tests_all_commands() {
-    let bin = env!("CARGO_BIN_EXE_relay");
+    let bin = env!("CARGO_BIN_EXE_jaunt");
     let repo = setup_dirty_git_repo();
     let root = repo.path();
     let fake_home = TempDir::new().unwrap();
@@ -282,17 +283,17 @@ fn cli_binary_smoke_tests_all_commands() {
         Command::new(bin)
             .args(args)
             .current_dir(root)
-            .env("RELAY_CLAUDE_DIR", fake_home.path().join("claude"))
-            .env("RELAY_CODEX_DIR", fake_home.path().join("codex"))
-            .env("RELAY_PI_DIR", fake_home.path().join("pi"))
-            .env("RELAY_OPENCODE_DIR", fake_home.path().join("opencode"))
-            .env("RELAY_AGY_DIR", fake_home.path().join("agy"))
+            .env("JAUNT_CLAUDE_DIR", fake_home.path().join("claude"))
+            .env("JAUNT_CODEX_DIR", fake_home.path().join("codex"))
+            .env("JAUNT_PI_DIR", fake_home.path().join("pi"))
+            .env("JAUNT_OPENCODE_DIR", fake_home.path().join("opencode"))
+            .env("JAUNT_AGY_DIR", fake_home.path().join("agy"))
             .env("NO_COLOR", "1")
             .output()
-            .expect("failed to execute relay binary")
+            .expect("failed to execute jaunt binary")
     };
 
-    // 1. relay doctor & alias `relay doctors`
+    // 1. jaunt doctor & alias `jaunt doctors`
     let doc = run_cli(&["doctors", "--json"]);
     assert!(
         doc.status.success(),
@@ -302,7 +303,7 @@ fn cli_binary_smoke_tests_all_commands() {
     let doc_json: serde_json::Value = serde_json::from_slice(&doc.stdout).unwrap();
     assert_eq!(doc_json.as_array().unwrap().len(), 5);
 
-    // 2. relay inspect & alias `relay stats`
+    // 2. jaunt inspect & alias `jaunt stats`
     let insp = run_cli(&["stats", src_session.to_str().unwrap(), "--json"]);
     assert!(
         insp.status.success(),
@@ -312,7 +313,7 @@ fn cli_binary_smoke_tests_all_commands() {
     let insp_json: serde_json::Value = serde_json::from_slice(&insp.stdout).unwrap();
     assert!(insp_json["stats"]["total"].as_u64().unwrap() > 5000);
 
-    // 3. relay watch --once --json
+    // 3. jaunt watch --once --json
     let w = run_cli(&["watch", src_session.to_str().unwrap(), "--once", "--json"]);
     assert!(
         w.status.success(),
@@ -322,7 +323,7 @@ fn cli_binary_smoke_tests_all_commands() {
     let w_json: serde_json::Value = serde_json::from_slice(&w.stdout).unwrap();
     assert_eq!(w_json["harness"], "claude_code");
 
-    // 4. relay to codex --json
+    // 4. jaunt to codex --json
     let tp = run_cli(&[
         "to",
         "codex",
@@ -341,7 +342,7 @@ fn cli_binary_smoke_tests_all_commands() {
     assert_eq!(tp_json["target"], "codex");
     assert!(tp_json["compaction"]["reduction_pct"].as_f64().unwrap() >= 75.0);
 
-    // 5. relay list --json should now discover the newly written Codex session automatically!
+    // 5. jaunt list --json should now discover the newly written Codex session automatically!
     let lst = run_cli(&["list", "--all", "--json"]);
     assert!(
         lst.status.success(),
@@ -349,9 +350,58 @@ fn cli_binary_smoke_tests_all_commands() {
         String::from_utf8_lossy(&lst.stderr)
     );
     let lst_json: serde_json::Value = serde_json::from_slice(&lst.stdout).unwrap();
-    assert!(!lst_json.as_array().unwrap().is_empty());
+    let sessions = lst_json.as_array().unwrap();
+    assert!(!sessions.is_empty());
 
-    // 6. relay fork pi agy --json -> compare -> cleanup via CLI
+    // 5b. Passing a session ID prefix via `--from` resolves automatically, and `--out -` writes to stdout!
+    let sid = sessions[0]["session_id"].as_str().unwrap();
+    let sid_prefix = &sid[..8.min(sid.len())];
+    let md_stdout = run_cli(&["to", "md", "--from", sid_prefix, "--out", "-"]);
+    assert!(
+        md_stdout.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&md_stdout.stderr)
+    );
+    let md_text = String::from_utf8_lossy(&md_stdout.stdout);
+    assert!(md_text.starts_with("# [JAUNT HANDOFF]"));
+    assert!(!md_text.contains("JAUNT HANDOFF  "));
+
+    // 5c. Default `jaunt to md` inside a git repo keeps `.jaunt/` excluded from `git status`.
+    let md_default = run_cli(&["to", "md", "--from", src_session.to_str().unwrap()]);
+    assert!(
+        md_default.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&md_default.stderr)
+    );
+    let st_after_md = git(root, &["status", "--porcelain"]);
+    assert!(
+        !st_after_md.contains(".jaunt"),
+        ".jaunt leaked into git status after `jaunt to md`:\n{}",
+        st_after_md
+    );
+
+    // 5d. `jaunt list` in an unrelated folder does not silently dump other repos' sessions.
+    let other_dir = TempDir::new().unwrap();
+    let empty_list = Command::new(bin)
+        .args([
+            "list",
+            "--repo",
+            other_dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(other_dir.path())
+        .env("JAUNT_CLAUDE_DIR", fake_home.path().join("claude"))
+        .env("JAUNT_CODEX_DIR", fake_home.path().join("codex"))
+        .env("JAUNT_PI_DIR", fake_home.path().join("pi"))
+        .env("JAUNT_OPENCODE_DIR", fake_home.path().join("opencode"))
+        .env("JAUNT_AGY_DIR", fake_home.path().join("agy"))
+        .output()
+        .unwrap();
+    assert!(empty_list.status.success());
+    let empty_json: serde_json::Value = serde_json::from_slice(&empty_list.stdout).unwrap();
+    assert!(empty_json.as_array().unwrap().is_empty());
+
+    // 6. jaunt fork pi agy --json -> compare (--apply auto) -> cleanup via CLI
     let fk = run_cli(&[
         "fork",
         "pi",
@@ -368,12 +418,37 @@ fn cli_binary_smoke_tests_all_commands() {
     let fk_json: serde_json::Value = serde_json::from_slice(&fk.stdout).unwrap();
     let fork_id = fk_json["fork_id"].as_str().unwrap();
 
-    let cmp = run_cli(&["compare", fork_id, "--json"]);
+    // Edit slot A so it passes check.sh, then test `--apply auto --cleanup`
+    let wt_a = Path::new(fk_json["slot_a"]["worktree_path"].as_str().unwrap());
+    fs::write(
+        wt_a.join("src/router.rs"),
+        "line1: staged_header\nline2: FIXED_LOCKFREE\nline3: end\n",
+    )
+    .unwrap();
+    fs::write(
+        wt_a.join("src/new_helper.rs"),
+        "pub fn fast_lookup() -> bool { true }\n",
+    )
+    .unwrap();
+
+    let cmp = run_cli(&[
+        "compare",
+        fork_id,
+        "--test-cmd",
+        "sh tests/check.sh",
+        "--apply",
+        "auto",
+        "--cleanup",
+        "--json",
+    ]);
     assert!(
         cmp.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&cmp.stderr)
     );
+    let cmp_json: serde_json::Value = serde_json::from_slice(&cmp.stdout).unwrap();
+    assert_eq!(cmp_json["applied"]["winner_label"], "pi");
+    assert!(root.join("src/new_helper.rs").exists());
 
     let cln = run_cli(&["cleanup", "--all", "--json"]);
     assert!(
@@ -382,10 +457,10 @@ fn cli_binary_smoke_tests_all_commands() {
         String::from_utf8_lossy(&cln.stderr)
     );
     let cln_json: serde_json::Value = serde_json::from_slice(&cln.stdout).unwrap();
-    assert_eq!(cln_json["removed_worktrees"], 2);
+    assert_eq!(cln_json["removed_worktrees"], 0);
 
     // Also test state extraction sanity directly
-    let parsed_codex = relay::parsers::parse_session_file(
+    let parsed_codex = jaunt::parsers::parse_session_file(
         Path::new(tp_json["emit"]["output_path"].as_str().unwrap()),
         None,
     )
@@ -437,7 +512,6 @@ fn same_harness_fork_and_head_drift_safety_guard() {
         harness_b: Harness::Codex,
         budget_tokens: 4_000,
         worktree_root: None,
-        launch: false,
     };
     let manifest = create_fork(root, None, &opts, &roots).unwrap();
     assert_eq!(manifest.slot_a.label, "codex-a");

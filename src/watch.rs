@@ -30,9 +30,11 @@ pub fn watch_session(
         if last_sig != Some(sig) {
             last_sig = Some(sig);
             let bundle = parse_session_file(path, explicit_format)?;
-            let mut c_opts = CompactOptions::default();
-            c_opts.budget_tokens = opts.budget_tokens;
-            c_opts.attach_git_diff = false;
+            let c_opts = CompactOptions {
+                budget_tokens: opts.budget_tokens,
+                attach_git_diff: false,
+                ..Default::default()
+            };
             let preview = compact_bundle(&bundle, &c_opts);
             let savings = preview
                 .compaction

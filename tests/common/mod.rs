@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use relay::ir::Harness;
+use jaunt::ir::Harness;
 use serde_json::json;
 use std::path::Path;
 
@@ -334,7 +334,7 @@ pub fn generate_synthetic_session(harness: Harness, cwd: &Path) -> Vec<u8> {
 
         Harness::Antigravity => {
             let lines = vec![
-                json!({ "step_index": 0, "source": "relay", "type": "RELAY_META", "status": "DONE", "created_at": "2026-12-08T01:00:00Z", "conversation_id": "agy-synth-001", "cwd": cwd_str, "git_branch": "feat/lockfree-router", "model": "gemini-4-neon" }),
+                json!({ "step_index": 0, "source": "jaunt", "type": "JAUNT_META", "status": "DONE", "created_at": "2026-12-08T01:00:00Z", "conversation_id": "agy-synth-001", "cwd": cwd_str, "git_branch": "feat/lockfree-router", "model": "gemini-4-neon" }),
                 json!({ "step_index": 1, "source": "system", "type": "SYSTEM_MESSAGE", "status": "DONE", "created_at": "2026-12-08T01:00:00Z", "content": sys_prompt }),
                 json!({ "step_index": 2, "source": "user", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-08T01:00:01Z", "content": GOAL_TEXT }),
                 json!({

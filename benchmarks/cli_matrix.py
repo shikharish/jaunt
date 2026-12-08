@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""CLI matrix: every relay command and the common bad inputs, in a throwaway HOME and git repo.
+"""CLI matrix: every jaunt command and the common bad inputs, in a throwaway HOME and git repo.
 
 Each case states the expected outcome (success or a clean error). A Rust panic (exit code 101) is
 always a failure. JSON output is parsed whenever --json is used.
 
-Usage: cli_matrix.py [--relay PATH] [--out results.json]
+Usage: cli_matrix.py [--jaunt PATH] [--out results.json]
 """
 import argparse
 import json
@@ -23,11 +23,11 @@ import scenario  # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--relay", default=str(ROOT / "target/release/relay"))
+    ap.add_argument("--jaunt", "--relay", dest="jaunt", default=str(ROOT / "target/release/jaunt"))
     ap.add_argument("--out")
     args = ap.parse_args()
-    R = args.relay
-    T = pathlib.Path(tempfile.mkdtemp(prefix="relay-cli-")).resolve()
+    R = args.jaunt
+    T = pathlib.Path(tempfile.mkdtemp(prefix="jaunt-cli-")).resolve()
     repo = T / "my repo ünïcode"
     scenario.make_repo(repo)
     sess = T / "session.jsonl"
@@ -41,11 +41,11 @@ def main():
     ro = T / "readonly"
     ro.mkdir()
     ro.chmod(0o500)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
-    env.update({"HOME": str(T / "home"), "RELAY_CLAUDE_DIR": str(T / "home/.claude/projects"),
-                "RELAY_CODEX_DIR": str(T / "home/.codex/sessions"), "RELAY_PI_DIR": str(T / "home/.pi/agent/sessions"),
-                "RELAY_OPENCODE_DIR": str(T / "home/.local/share/opencode/storage"),
-                "RELAY_AGY_DIR": str(T / "home/.gemini/antigravity-cli/brain")})
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("JAUNT_", "RELAY_"))}
+    env.update({"HOME": str(T / "home"), "JAUNT_CLAUDE_DIR": str(T / "home/.claude/projects"),
+                "JAUNT_CODEX_DIR": str(T / "home/.codex/sessions"), "JAUNT_PI_DIR": str(T / "home/.pi/agent/sessions"),
+                "JAUNT_OPENCODE_DIR": str(T / "home/.local/share/opencode/storage"),
+                "JAUNT_AGY_DIR": str(T / "home/.gemini/antigravity-cli/brain")})
     (T / "home").mkdir()
     S, RP = str(sess), str(repo)
     cases = [
@@ -58,6 +58,7 @@ def main():
         ("to opencode", ["to", "opencode", "--from", S, "--repo", RP, "--json"], "ok", ["json", "out_exists"]),
         ("to agy", ["to", "agy", "--from", S, "--repo", RP, "--json"], "ok", ["json", "agy_seed"]),
         ("to markdown", ["to", "markdown", "--from", S, "--repo", RP, "--out", str(T / "h.md")], "ok", ["file:h.md"]),
+        ("to markdown stdout", ["to", "markdown", "--from", S, "--repo", RP, "--out", "-"], "ok", []),
         ("to json", ["to", "json", "--from", S, "--repo", RP, "--out", str(T / "b.json")], "ok", ["file:b.json"]),
         ("bundle json back to pi", ["to", "pi", "--from", str(T / "b.json"), "--json"], "ok", ["json"]),
         ("dry run writes nothing", ["to", "codex", "--from", S, "--dry-run", "--json", "--out", str(T / "dry.jsonl")], "ok", ["json", "nofile:dry.jsonl"]),

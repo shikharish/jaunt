@@ -1,16 +1,22 @@
-# relay: test and benchmark report
+# jaunt: test and benchmark report
 
 Measured on 2026-12-08 on an Apple M5 Pro (macOS 26) against Claude Code 2.1.337, Codex 0.174.0,
 OpenCode 1.19.6 and Pi 1.8.0. Every script is in `benchmarks/`, and every number below comes from
-the JSON file named next to it. Nothing here was hand-edited.
+the JSON file named next to it.
+
+> **Rename note:** The heavy multi-hour runs (task completion, mass load, competitors, 60k fuzz,
+> 1 GB scale, `fork_real`, continuation Q&A) ran right before the project was renamed from `relay`
+> to `jaunt`, so older JSON keys still say `relay`. After the rename, `cargo test`, `cli_matrix.py`,
+> `run_bench.sh`, `harness_load/run.py`, and `harness_load/source_parse.py` were re-run directly on
+> `jaunt` and all passed.
 
 ## Summary
 
 | Question | Result |
 |---|---|
-| Does the next agent finish the job? | With relay's handoff, 20/20 half-done tasks finished; so did every other handoff that carries the conversation. "Last message only": 9/20 |
-| Do real tools open relay's sessions? | 372/372 (93 real sessions × 4 tools), 0 API-rule violations |
-| Can relay read real tools' sessions? | 4/4 tools |
+| Does the next agent finish the job? | With jaunt's handoff, 20/20 half-done tasks finished; so did every other handoff that carries the conversation. "Last message only": 9/20 |
+| Do real tools open jaunt's sessions? | 372/372 (93 real sessions × 4 tools), 0 API-rule violations |
+| Can jaunt read real tools' sessions? | 4/4 tools |
 | Against other converters? | Same facts carried; 6–9× fewer tokens on long sessions; fastest |
 | Does it break on bad input? | 0 crashes in 60,000 mutated sessions; never over budget |
 | Does state survive many hops? | Through 6 hops: 380/381 goals, 882/882 kept edited files, 180/192 error lines |
@@ -40,29 +46,29 @@ itsdangerous, packaging, simplejson, termcolor, itoa and bytesize.
 
 | Handoff | Hard stop (10 tasks × 2) | First-call stop (10 × 2) | Of those, the 4 tasks where part 3 wasn't written yet |
 |---|---:|---:|---:|
-| **relay** (`relay to pi`, 4,000-token budget) | **20/20** | **20/20** | **8/8** |
+| **jaunt** (`jaunt to pi`, 4,000-token budget) | **20/20** | **20/20** | **8/8** |
 | Full original session, resumed natively | 20/20 | 20/20 | 8/8 |
 | All of the user's messages pasted in | 20/20 | 20/20 | 8/8 |
 | Newest part of the transcript (4,000 tokens) | 20/20 | 20/20 | 8/8 |
 | Claude Opus 5.5 writes a summary (4,000 tokens) | 20/20 | 20/20 | 8/8 |
 | Last user message only | **9/20** | 16/20 | 4/8 |
 
-With a tighter **1,500-token** budget (first-call stop, 10 tasks × 2), relay, the newest part and the
+With a tighter **1,500-token** budget (first-call stop, 10 tasks × 2), jaunt, the newest part and the
 Opus summary all finished **20/20** again.
 
 **Reading it.**
 - Any handoff that carries the earlier conversation lets the next agent finish these tasks.
 - Only "last message only" fails, because part 3's spec exists only in the first message.
-- **relay matches the alternatives here; it doesn't beat them.** These sessions are 10k–30k tokens
+- **jaunt matches the alternatives here; it doesn't beat them.** These sessions are 10k–30k tokens
   and fit easily in one model's context, so this benchmark can't show the benefit of a size limit.
   Section 3 shows that.
 
-## 2. Do real tools open relay's sessions, and can relay read theirs?
+## 2. Do real tools open jaunt's sessions, and can jaunt read theirs?
 
 `benchmarks/harness_load/` → [`harness_load_results.json`](harness_load_results.json),
 [`mass_load_results.json`](mass_load_results.json), [`source_parse_results.json`](source_parse_results.json)
 
-**Method.** Each real CLI resumes a relay-written session against a local fake model. The fake model
+**Method.** Each real CLI resumes a jaunt-written session against a local fake model. The fake model
 answers 400 when a request breaks a structural rule the real APIs enforce:
 - every tool call has its result,
 - no empty or whitespace-only text,
@@ -81,7 +87,7 @@ Session text never leaves the machine.
   - Before this round's fixes: Claude Code would have rejected 20 of the 93 sessions (reasoning
     without signatures), and OpenCode failed 5 (4 from a model name it doesn't know, 1 empty message).
 - **Read-back:** each real CLI ran one turn with a real shell command and saved its own session.
-  relay recovered the prompt, the command, the output and the reply from all 4 (OpenCode through
+  jaunt recovered the prompt, the command, the output and the reply from all 4 (OpenCode through
   `opencode export`, found automatically).
 
 ## 3. Head-to-head with other converters
@@ -99,7 +105,7 @@ genuine native sessions.
 - Versions: session-migrate 0.13.0, transession 0.2.0, ctxmv 0.7.1, cc2cx 0.1.0, can-bridge 0.2.3.
   txcript has no CLI; session-porter is no longer on npm.
 
-| Long session | relay | session-migrate | transession | can-bridge | ctxmv | cc2cx |
+| Long session | jaunt | session-migrate | transession | can-bridge | ctxmv | cc2cx |
 |---|---|---|---|---|---|---|
 | Claude → Codex: facts, tokens sent | **8/8, 25k** | 8/8, 166k | 8/8, 166k | 8/8, 159k | 7/8, 22k | 7/8, 6k |
 | Codex → Claude | **8/8, 26k** | 8/8, 223k | 8/8, 225k | 8/8, 225k | 8/8, 13k | – |
@@ -108,10 +114,10 @@ genuine native sessions.
 | Conversion time | 0.01–0.03 s | 0.09–0.38 s | 0.17–0.2 s | 0.04–0.1 s | 0.1–0.22 s | 0.15 s |
 
 - **On the short sessions** (300 KB / 110 KB), every tool loaded fine. Facts carried:
-  - 8/8: relay, session-migrate, transession and can-bridge
+  - 8/8: jaunt, session-migrate, transession and can-bridge
   - 7/8: ctxmv (drops the user's constraint) and cc2cx (drops the decision)
 - **The difference is size.** Full-copy converters send everything, 6–9× more tokens on long
-  sessions. relay stays near its budget and still carries every planted fact.
+  sessions. jaunt stays near its budget and still carries every planted fact.
 - **Breadth:** session-migrate supports more tools overall (18 targets).
 
 ## 4. Robustness
@@ -131,23 +137,23 @@ genuine native sessions.
   - 380/381 goals kept
   - all 882 edited files found at hop 0 kept (930 detected overall)
   - 180/192 error lines kept
-- **CLI matrix:** 36/36 cases, covering every command plus missing, empty, binary and unwritable
-  files, a bad target, a budget of 0, a non-git folder and unicode paths. No panics.
+- **CLI matrix:** 37/37 cases, covering every command plus `--out -` stdout, missing, empty, binary
+  and unwritable files, a bad target, a budget of 0, a non-git folder and unicode paths. No panics.
 
 ## 5. Scale
 
 [`scale_results.json`](scale_results.json), [`fork_scale_results.json`](fork_scale_results.json), [`results.json`](results.json)
 
-| Session size | Time (`relay to codex`) | Peak memory | Output | Planted facts |
+| Session size | Time (`jaunt to codex`) | Peak memory | Output | Planted facts |
 |---|---:|---:|---:|---:|
 | 100 MB | 0.16 s | 262 MB | 11.0k tokens | 7/7 |
 | 250 MB | 0.52 s | 642 MB | 11.0k tokens | 7/7 |
 | 500 MB | 0.75 s | 1.27 GB | 11.0k tokens | 7/7 |
 | 1 GB | 1.47 s | 2.53 GB | 11.0k tokens | 7/7 |
 
-`relay fork` on golang/go (16,683 tracked files) with 200 modified files (100 staged), 50 untracked
+`jaunt fork` on golang/go (16,683 tracked files) with 200 modified files (100 staged), 50 untracked
 files and a changed binary:
-- relay: 4.8 s median, writing 2 worktrees plus 2 native sessions.
+- jaunt: 4.8 s median, writing 2 worktrees plus 2 native sessions.
 - By hand (`git stash` + 2 × `git worktree add` + apply): 6.1 s.
 - Both worktrees matched the primary exactly (status, binary-safe diff, untracked files) in 3/3 runs.
 
@@ -155,18 +161,18 @@ files and a changed binary:
 
 `benchmarks/fork_real/` → [`fork_real_results.json`](fork_real_results.json), [`fork_real_results_run1.jsonl`](fork_real_results_run1.jsonl)
 
-**Setup.** relay forked 4 stopped mid-task repos. Slot A: Sonnet resumed relay's native Pi session.
-Slot B: Opus started from the markdown handoff. `relay compare` ran the hidden tests in both slots,
+**Setup.** jaunt forked 4 stopped mid-task repos. Slot A: Sonnet resumed jaunt's native Pi session.
+Slot B: Opus started from the markdown handoff. `jaunt compare` ran the hidden tests in both slots,
 then `--apply` merged the winner. 2 rounds = 8 races.
 - When one slot failed (2 races), compare picked the passing slot.
 - When both passed, it picked the smaller diff, or reported a tie when the diffs were equal.
 - After `--apply`, the primary repo passed the hidden tests in 8/8 races.
-- `--cleanup` left 0 worktrees and 0 `relay/*` branches.
+- `--cleanup` left 0 worktrees and 0 `jaunt/*` branches.
 
 ## 7. Code health
 
 - `cargo test`: 22/22.
-- `cargo clippy`: 98 warnings → 27, all style; the "identical blocks" ones were checked and are intended.
+- `cargo clippy --all-targets -- -D warnings`: 0 warnings.
 - `cargo fmt --check`: clean.
 - `cargo audit`: 0 vulnerabilities in 80 crates. One notice: `chrono` is flagged as unmaintained.
 - Line coverage from the Rust tests: 74% (functions 74%), not counting the Python harnesses above.
@@ -174,18 +180,18 @@ then `--apply` merged the winner. 2 rounds = 8 races.
 ## 8. Earlier today: can a new model answer questions about the work?
 
 See [`continuation_results.json`](continuation_results.json) and the README.
-- Coding: relay 81%, Opus summary 85%.
-- Research: relay 71%, Opus summary 73%.
+- Coding: jaunt 81%, Opus summary 85%.
+- Research: jaunt 71%, Opus summary 73%.
 - Both gaps are within noise.
 
 ---
 
 ## Bugs found and fixed in this round
 
-1. **Claude Code:** relay wrote reasoning blocks without signatures, which the real API rejects
+1. **Claude Code:** jaunt wrote reasoning blocks without signatures, which the real API rejects
    (20/93 real sessions). Codex reasoning items and OpenCode reasoning parts are also dropped now.
 2. **OpenCode:** a model name from another tool (an Antigravity Gemini model) made OpenCode fail with
-   "model not found". relay now uses OpenCode's configured model, otherwise a resolvable one.
+   "model not found". jaunt now uses OpenCode's configured model, otherwise a resolvable one.
 3. **OpenCode:** an assistant message holding only reasoning became an empty message, rejected by the API.
 4. **Multi-hop:** after an OpenCode hop, the edited-file list collapsed (834 → 259 after 6 hops). Now
    all are kept: sessions that fit the budget keep the previous header, and long shell commands keep
@@ -196,7 +202,7 @@ See [`continuation_results.json`](continuation_results.json) and the README.
    check now guarantees the budget (0 over in 60,000 cases).
 7. **Damaged logs:** tool results without their call, and calls without results, were passed through.
    Now they're repaired before writing.
-8. **Auto-discovery:** `relay to` in a folder with no sessions silently took the newest session from
+8. **Auto-discovery:** `jaunt to` in a folder with no sessions silently took the newest session from
    **another** project. It now refuses and points to `--from`.
 
 ## Retracted

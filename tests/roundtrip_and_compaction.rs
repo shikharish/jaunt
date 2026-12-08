@@ -1,16 +1,16 @@
 mod common;
 
 use common::*;
-use relay::compact::{CompactOptions, compact_bundle, extract_state, merge_line_ranges};
-use relay::ir::{ExportTarget, Harness, RelayBundle};
-use relay::parsers::{
+use jaunt::compact::{CompactOptions, compact_bundle, extract_state, merge_line_ranges};
+use jaunt::ir::{ExportTarget, Harness, JauntBundle};
+use jaunt::parsers::{
     HarnessRoots, detect_harness, emit_session, parse_session_bytes, parse_session_file,
 };
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-fn assert_critical_state_retained(bundle: &RelayBundle, context_label: &str) {
+fn assert_critical_state_retained(bundle: &JauntBundle, context_label: &str) {
     let state = extract_state(bundle, false, 16_384);
 
     assert!(
@@ -148,9 +148,11 @@ fn all_25_cross_harness_round_trips_preserve_100pct_critical_state() {
         );
 
         // 3. Deterministic zero-LLM compaction with strict budget
-        let mut opts = CompactOptions::default();
-        opts.budget_tokens = 3_500;
-        opts.attach_git_diff = false;
+        let opts = CompactOptions {
+            budget_tokens: 3_500,
+            attach_git_diff: false,
+            ..Default::default()
+        };
         let compacted = compact_bundle(&parsed, &opts);
         let rep = compacted.compaction.as_ref().unwrap();
         assert!(
@@ -225,9 +227,11 @@ fn five_hop_teleport_chain_remains_lossless() {
     ];
 
     for (hop, &target) in chain.iter().enumerate() {
-        let mut opts = CompactOptions::default();
-        opts.budget_tokens = 4_000;
-        opts.attach_git_diff = false;
+        let opts = CompactOptions {
+            budget_tokens: 4_000,
+            attach_git_diff: false,
+            ..Default::default()
+        };
         let compacted = compact_bundle(&current, &opts);
 
         let out_file = tmp.path().join(format!(
@@ -354,9 +358,11 @@ fn large_10mb_transcript_compacts_fast_with_high_reduction_and_100pct_retention(
 
     let start = std::time::Instant::now();
     let parsed = parse_session_bytes(Harness::ClaudeCode, &raw, None).unwrap();
-    let mut opts = CompactOptions::default();
-    opts.budget_tokens = 8_000;
-    opts.attach_git_diff = false;
+    let opts = CompactOptions {
+        budget_tokens: 8_000,
+        attach_git_diff: false,
+        ..Default::default()
+    };
     let compacted = compact_bundle(&parsed, &opts);
     let out_file = tmp.path().join("codex-out.jsonl");
     emit_session(
@@ -408,9 +414,11 @@ fn export_markdown_and_json_round_trip() {
     let tmp = TempDir::new().unwrap();
     let raw = generate_synthetic_session(Harness::Pi, tmp.path());
     let parsed = parse_session_bytes(Harness::Pi, &raw, None).unwrap();
-    let mut opts = CompactOptions::default();
-    opts.budget_tokens = 4_000;
-    opts.attach_git_diff = false;
+    let opts = CompactOptions {
+        budget_tokens: 4_000,
+        attach_git_diff: false,
+        ..Default::default()
+    };
     let compacted = compact_bundle(&parsed, &opts);
 
     let md_path = tmp.path().join("handoff.md");
@@ -423,11 +431,11 @@ fn export_markdown_and_json_round_trip() {
     assert!(js_res.bytes_written > 500);
 
     let md_text = fs::read_to_string(&md_path).unwrap();
-    assert!(md_text.contains("# [RELAY HANDOFF]"));
+    assert!(md_text.contains("# [JAUNT HANDOFF]"));
     assert!(md_text.contains(FAIL_STDERR_MARKER));
     assert!(md_text.contains("ArcSwap"));
 
-    // Canonical JSON parses right back into RelayBundle!
+    // Canonical JSON parses right back into JauntBundle!
     let reparsed = parse_session_file(&json_path, None).unwrap();
     assert_critical_state_retained(&reparsed, "json-export-roundtrip");
 }
@@ -514,9 +522,11 @@ fn tight_budget_still_preserves_critical_state() {
     let raw = generate_synthetic_session(Harness::ClaudeCode, tmp.path());
     let parsed = parse_session_bytes(Harness::ClaudeCode, &raw, None).unwrap();
 
-    let mut opts = CompactOptions::default();
-    opts.budget_tokens = 1_500;
-    opts.attach_git_diff = false;
+    let opts = CompactOptions {
+        budget_tokens: 1_500,
+        attach_git_diff: false,
+        ..Default::default()
+    };
     let compacted = compact_bundle(&parsed, &opts);
     let rep = compacted.compaction.as_ref().unwrap();
     assert!(
@@ -570,9 +580,11 @@ fn huge_50mb_transcript_compacts_cleanly_without_oom() {
     assert!(raw.len() >= 50 * 1024 * 1024);
 
     let parsed = parse_session_bytes(Harness::ClaudeCode, &raw, None).unwrap();
-    let mut opts = CompactOptions::default();
-    opts.budget_tokens = 8_000;
-    opts.attach_git_diff = false;
+    let opts = CompactOptions {
+        budget_tokens: 8_000,
+        attach_git_diff: false,
+        ..Default::default()
+    };
     let compacted = compact_bundle(&parsed, &opts);
     let rep = compacted.compaction.as_ref().unwrap();
     assert!(rep.reduction_pct >= 95.0);

@@ -7,7 +7,7 @@ It speaks just enough of three wire formats for coding agents to complete one tu
   * OpenAI Chat Completions POST .../chat/completions
 
 Every request body is saved to LOG_DIR/NNNN-<kind>.json so the test can check exactly
-what the real harness would have sent to a model after loading a relay-written session.
+what the real harness would have sent to a model after loading a jaunt-written session.
 No network access, no API keys, no real model.
 
 Usage: mock_llm.py <port> <log_dir> [reply_text]
@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
 LOG_DIR = sys.argv[2]
-REPLY = sys.argv[3] if len(sys.argv) > 3 else "RELAY_MOCK_REPLY_OK"
+REPLY = sys.argv[3] if len(sys.argv) > 3 else "JAUNT_MOCK_REPLY_OK"
 os.makedirs(LOG_DIR, exist_ok=True)
 _counter = itertools.count(1)
 _lock = threading.Lock()

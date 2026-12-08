@@ -5,7 +5,7 @@ pub mod export;
 pub mod opencode;
 pub mod pi;
 
-use crate::ir::{ExportTarget, Harness, RelayBundle};
+use crate::ir::{ExportTarget, Harness, JauntBundle};
 use anyhow::{Context, Result, bail};
 use memchr::memchr_iter;
 use rayon::prelude::*;
@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Result returned when compiling/emitting a `RelayBundle` into a target format.
+/// Result returned when compiling/emitting a `JauntBundle` into a target format.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmitResult {
     pub target: String,
@@ -53,17 +53,17 @@ impl HarnessRoots {
     pub fn from_env_and_home() -> Self {
         let home = home_dir();
         Self {
-            claude_projects_dir: env_path("RELAY_CLAUDE_DIR")
+            claude_projects_dir: env_path("JAUNT_CLAUDE_DIR")
                 .or_else(|| home.as_ref().map(|h| h.join(".claude/projects"))),
-            codex_sessions_dir: env_path("RELAY_CODEX_DIR")
+            codex_sessions_dir: env_path("JAUNT_CODEX_DIR")
                 .or_else(|| home.as_ref().map(|h| h.join(".codex/sessions"))),
-            pi_sessions_dir: env_path("RELAY_PI_DIR")
+            pi_sessions_dir: env_path("JAUNT_PI_DIR")
                 .or_else(|| home.as_ref().map(|h| h.join(".pi/agent/sessions"))),
-            opencode_storage_dir: env_path("RELAY_OPENCODE_DIR").or_else(|| {
+            opencode_storage_dir: env_path("JAUNT_OPENCODE_DIR").or_else(|| {
                 home.as_ref()
                     .map(|h| h.join(".local/share/opencode/storage"))
             }),
-            agy_brain_dir: env_path("RELAY_AGY_DIR").or_else(|| {
+            agy_brain_dir: env_path("JAUNT_AGY_DIR").or_else(|| {
                 home.as_ref()
                     .map(|h| h.join(".gemini/antigravity-cli/brain"))
             }),
@@ -159,7 +159,7 @@ pub fn detect_harness(path: &Path, bytes: &[u8]) -> Result<Harness> {
         bail!("session file '{}' is empty", path.display());
     }
 
-    // Try single-document JSON first (OpenCode or canonical RelayBundle JSON)
+    // Try single-document JSON first (OpenCode or canonical JauntBundle JSON)
     if (path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
@@ -197,13 +197,14 @@ pub fn detect_harness(path: &Path, bytes: &[u8]) -> Result<Harness> {
             continue;
         };
 
-        // Antigravity: `step_index` or `PLANNER_RESPONSE` / `USER_INPUT` / `SYSTEM_MESSAGE` / `GENERIC` / `RELAY_META`
+        // Antigravity: `step_index` or `PLANNER_RESPONSE` / `USER_INPUT` / `SYSTEM_MESSAGE` / `GENERIC` / `JAUNT_META`
         if obj.contains_key("step_index") {
             return Ok(Harness::Antigravity);
         }
         if let Some(t) = obj.get("type").and_then(|v| v.as_str()) {
             match t {
-                "USER_INPUT" | "PLANNER_RESPONSE" | "SYSTEM_MESSAGE" | "GENERIC" | "RELAY_META" => {
+                "USER_INPUT" | "PLANNER_RESPONSE" | "SYSTEM_MESSAGE" | "GENERIC" | "JAUNT_META"
+                | "RELAY_META" => {
                     return Ok(Harness::Antigravity);
                 }
                 "session_meta" | "response_item" | "turn_context" | "event_msg" => {
@@ -266,8 +267,8 @@ pub fn detect_harness(path: &Path, bytes: &[u8]) -> Result<Harness> {
     )
 }
 
-/// Parse any session file (with optional explicit harness override) into canonical `RelayBundle`.
-pub fn parse_session_file(path: &Path, explicit_format: Option<Harness>) -> Result<RelayBundle> {
+/// Parse any session file (with optional explicit harness override) into canonical `JauntBundle`.
+pub fn parse_session_file(path: &Path, explicit_format: Option<Harness>) -> Result<JauntBundle> {
     // `opencode://<session-id>`: OpenCode 1.x keeps sessions in SQLite; read them via `opencode export`.
     if let Some(id) = path.to_str().and_then(|p| p.strip_prefix("opencode://")) {
         let bytes = opencode::export_via_cli(id)?;
@@ -279,12 +280,12 @@ pub fn parse_session_file(path: &Path, explicit_format: Option<Harness>) -> Resu
     let bytes = fs::read(path)
         .with_context(|| format!("failed to read session file '{}'", path.display()))?;
 
-    // Handle canonical RelayBundle JSON seamlessly if passed back to `relay`
+    // Handle canonical JauntBundle JSON seamlessly if passed back to `jaunt`
     if explicit_format.is_none()
         && path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-        && let Ok(mut bundle) = serde_json::from_slice::<RelayBundle>(&bytes)
+        && let Ok(mut bundle) = serde_json::from_slice::<JauntBundle>(&bytes)
         && bundle.schema_version >= 1
     {
         bundle.source_path = Some(path.to_path_buf());
@@ -310,7 +311,7 @@ pub fn parse_session_bytes(
     harness: Harness,
     bytes: &[u8],
     source_path: Option<&Path>,
-) -> Result<RelayBundle> {
+) -> Result<JauntBundle> {
     let mut bundle = match harness {
         Harness::ClaudeCode => claude_code::parse(bytes, source_path)?,
         Harness::Codex => codex::parse(bytes, source_path)?,
@@ -325,9 +326,9 @@ pub fn parse_session_bytes(
     Ok(bundle)
 }
 
-/// Emit a (typically compacted) `RelayBundle` to a target harness format, Markdown, or JSON.
+/// Emit a (typically compacted) `JauntBundle` to a target harness format, Markdown, or JSON.
 pub fn emit_session(
-    bundle: &RelayBundle,
+    bundle: &JauntBundle,
     target: ExportTarget,
     out_override: Option<&Path>,
     roots: &HarnessRoots,

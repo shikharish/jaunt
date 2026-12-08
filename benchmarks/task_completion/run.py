@@ -12,7 +12,7 @@ For each task in tasks.py:
          user_msgs  all three user messages pasted in
          tail       the newest part of the transcript, cut to the budget
          summary    a handoff written by Claude Opus 5.5 from the transcript, within the budget
-         relay      `relay to pi --budget B`, resumed natively
+         jaunt      `jaunt to pi --budget B`, resumed natively
          full       the complete original session, resumed natively (what a lossless converter gives)
   Hidden tests (never shown to any agent) then score each part.
 
@@ -41,17 +41,17 @@ import run as ceval  # noqa: E402  (render_neutral, pi, SUMMARY_PROMPT)
 MODEL = "anthropic/claude-sonnet-5-5"
 THINK = "low"
 FLAGS = ["-ne", "-ns", "-nc", "-np", "--no-mcp"]
-RELAY = str(ROOT / "target/release/relay")
+JAUNT = str(ROOT / "target/release/jaunt")
 TAKEOVER = ("You are taking over this task from another agent that was stopped partway through. Continue from where "
             "it stopped, finish all remaining work, and run the tests.")
 # Python virtualenvs hold absolute paths to the folder they were made in; copying one would make
 # tests import the original repo's code. uv recreates them quickly from its cache.
 NO_VENV = shutil.ignore_patterns(".venv")
-CONDS = ["latest", "user_msgs", "tail", "summary", "relay", "full", "full_continue"]
+CONDS = ["latest", "user_msgs", "tail", "summary", "jaunt", "full", "full_continue"]
 
 
 def env_for(repo, extra=None):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PI_SESSION", "PI_MODEL", "PI_PROVIDER", "RELAY_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PI_SESSION", "PI_MODEL", "PI_PROVIDER", "JAUNT_", "RELAY_"))}
     env["PWD"] = str(repo)
     env.update(extra or {})
     return env
@@ -256,9 +256,9 @@ def phase_b(task, cond, rep, work, a_info, budget):
         ctx = make_summary(task, work, a_info, budget)
         ctx_tokens = len(ctx.read_text()) // 4
         args = ["--session-dir", str(sess_dir), f"@{ctx}", TAKEOVER]
-    elif cond == "relay":
-        out = subprocess.run([RELAY, "to", "pi", "--from", a_info["session"], "--repo", str(repo), "--budget", str(budget),
-                              "--json"], capture_output=True, text=True, env=env_for(repo, {"RELAY_PI_DIR": str(d / "relay")}))
+    elif cond in ("jaunt", "relay"):
+        out = subprocess.run([JAUNT, "to", "pi", "--from", a_info["session"], "--repo", str(repo), "--budget", str(budget),
+                              "--json"], capture_output=True, text=True, env=env_for(repo, {"JAUNT_PI_DIR": str(d / "jaunt")}))
         if out.returncode != 0:
             raise RuntimeError(out.stderr)
         j = json.loads(out.stdout)
@@ -280,7 +280,7 @@ def phase_b(task, cond, rep, work, a_info, budget):
     else:
         raise ValueError(cond)
     code, secs = print_agent(repo, args, logfile=d / "pi.log")
-    if cond in ("relay", "full", "full_continue"):
+    if cond in ("jaunt", "relay", "full", "full_continue"):
         b_sess = args[1]
     else:
         files = sorted(sess_dir.glob("*.jsonl"))

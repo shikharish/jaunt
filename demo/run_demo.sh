@@ -2,11 +2,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RELAY_BIN="$ROOT_DIR/target/release/relay"
+JAUNT_BIN="$ROOT_DIR/target/release/jaunt"
 
-if [[ ! -x "$RELAY_BIN" ]]; then
+if [[ ! -x "$JAUNT_BIN" ]]; then
   echo "[demo] Building optimized release binary..."
-  (cd "$ROOT_DIR" && cargo build --release --bin relay --quiet)
+  (cd "$ROOT_DIR" && cargo build --release --bin jaunt --quiet)
 fi
 
 KEEP_TMP=0
@@ -14,7 +14,7 @@ if [[ "${1:-}" == "--keep" ]]; then
   KEEP_TMP=1
 fi
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/relay-demo.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jaunt-demo.XXXXXX")"
 REPO_DIR="$TMP_DIR/hyper-router"
 STORES_DIR="$TMP_DIR/harness-stores"
 mkdir -p "$REPO_DIR/src" "$REPO_DIR/tests" "$STORES_DIR"/{claude,codex,pi,opencode,agy}
@@ -29,11 +29,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export RELAY_CLAUDE_DIR="$STORES_DIR/claude"
-export RELAY_CODEX_DIR="$STORES_DIR/codex"
-export RELAY_PI_DIR="$STORES_DIR/pi"
-export RELAY_OPENCODE_DIR="$STORES_DIR/opencode"
-export RELAY_AGY_DIR="$STORES_DIR/agy"
+export JAUNT_CLAUDE_DIR="$STORES_DIR/claude"
+export JAUNT_CODEX_DIR="$STORES_DIR/codex"
+export JAUNT_PI_DIR="$STORES_DIR/pi"
+export JAUNT_OPENCODE_DIR="$STORES_DIR/opencode"
+export JAUNT_AGY_DIR="$STORES_DIR/agy"
 
 banner() {
   printf "\n==============================================================================\n"
@@ -46,7 +46,7 @@ banner() {
   cd "$REPO_DIR"
   git init -q -b feat/lockfree-router
   git config user.email "dev@example.com"
-  git config user.name "Relay Demo"
+  git config user.name "Jaunt Demo"
 
   cat > src/router.rs <<'RS'
 use std::sync::Mutex;
@@ -232,25 +232,25 @@ banner "SCENARIO: Claude Code hit 'Usage limit reached' mid-refactor with dirty 
 echo "  Repo:    $REPO_DIR (staged + unstaged + untracked edits)"
 echo "  Session: $SESSION_FILE ($(wc -c < "$SESSION_FILE" | tr -d ' ') bytes)"
 
-banner 'STEP 1: Inspect context window bloat (relay inspect)'
-"$RELAY_BIN" inspect "$SESSION_FILE" --repo "$REPO_DIR" --budget 8000
+banner 'STEP 1: Inspect context window bloat (jaunt inspect)'
+"$JAUNT_BIN" inspect "$SESSION_FILE" --repo "$REPO_DIR" --budget 8000
 
-banner 'STEP 2: Teleport Claude Code -> Codex (relay to codex --budget 8000)'
-"$RELAY_BIN" to codex --from "$SESSION_FILE" --repo "$REPO_DIR" --budget 8000
+banner 'STEP 2: Move Claude Code -> Codex (jaunt to codex --budget 8000)'
+"$JAUNT_BIN" to codex --from "$SESSION_FILE" --repo "$REPO_DIR" --budget 8000
 
-banner 'STEP 3: Fork TWO dirty worktrees to race Codex vs Pi (relay fork codex pi)'
-"$RELAY_BIN" fork codex pi --from "$SESSION_FILE" --repo "$REPO_DIR" --budget 8000
-FORK_ID="$(cat "$REPO_DIR/.relay/forks/latest")"
-WT_CODEX="$REPO_DIR/.relay/worktrees/$FORK_ID/codex"
-WT_PI="$REPO_DIR/.relay/worktrees/$FORK_ID/pi"
+banner 'STEP 3: Fork TWO dirty worktrees to race Codex vs Pi (jaunt fork codex pi)'
+"$JAUNT_BIN" fork codex pi --from "$SESSION_FILE" --repo "$REPO_DIR" --budget 8000
+FORK_ID="$(cat "$REPO_DIR/.jaunt/forks/latest")"
+WT_CODEX="$REPO_DIR/.jaunt/worktrees/$FORK_ID/codex"
+WT_PI="$REPO_DIR/.jaunt/worktrees/$FORK_ID/pi"
 
 echo ""
 echo "  Verified dirty untracked file carried into BOTH worktrees:"
 echo "    Codex has src/migration_notes.txt: $(test -f "$WT_CODEX/src/migration_notes.txt" && echo YES || echo NO)"
 echo "    Pi    has src/migration_notes.txt: $(test -f "$WT_PI/src/migration_notes.txt" && echo YES || echo NO)"
 
-banner 'STEP 4: Preview compacted [RELAY HANDOFF] written inside each worktree'
-head -n 36 "$WT_CODEX/.relay-handoff.md"
+banner 'STEP 4: Preview compacted [JAUNT HANDOFF] written inside each worktree'
+head -n 36 "$WT_CODEX/.jaunt-handoff.md"
 
 banner 'STEP 5: Simulate parallel race (Codex fixes E0382 cleanly; Pi leaves a bug)'
 cat > "$WT_CODEX/src/router.rs" <<'RS'
@@ -281,11 +281,11 @@ impl Router {
 }
 RS
 
-banner 'STEP 6: Side-by-side comparison + parallel tests (relay compare --test-cmd)'
-"$RELAY_BIN" compare "$FORK_ID" --repo "$REPO_DIR" --test-cmd "bash tests/verify.sh"
+banner 'STEP 6: Side-by-side comparison + parallel tests (jaunt compare --test-cmd)'
+"$JAUNT_BIN" compare "$FORK_ID" --repo "$REPO_DIR" --test-cmd "bash tests/verify.sh"
 
-banner 'STEP 7: Apply winning solution back to primary repo & clean up (--apply codex --cleanup)'
-"$RELAY_BIN" compare "$FORK_ID" --repo "$REPO_DIR" --apply codex --cleanup
+banner 'STEP 7: Apply winning solution back to primary repo & clean up (--apply auto --cleanup)'
+"$JAUNT_BIN" compare "$FORK_ID" --repo "$REPO_DIR" --test-cmd "bash tests/verify.sh" --apply auto --cleanup
 
 echo ""
 echo "Verifying primary repository directly:"

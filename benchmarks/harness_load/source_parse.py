@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Source-direction check: can relay read sessions that the REAL harnesses wrote?
+"""Source-direction check: can jaunt read sessions that the REAL harnesses wrote?
 
 Each real CLI runs one turn against the local fake model (mock_llm.py), which answers with one
 shell tool call (echo mock-tool-output) and then a final reply. The harness executes the tool and
-saves its own native session file. relay then parses that file; we check it recovered the user
+saves its own native session file. jaunt then parses that file; we check it recovered the user
 prompt, the tool call's command, the tool output, and the final assistant reply.
 
 Usage: source_parse.py [--bin-dir DIR] [--out results.json]
@@ -47,11 +47,11 @@ def find_session(home, target, repo, bin_path, env):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin-dir", default=os.environ.get("RELAY_HARNESS_BIN_DIR"))
-    ap.add_argument("--relay", default=str(ROOT / "target/release/relay"))
+    ap.add_argument("--bin-dir", default=os.environ.get("JAUNT_HARNESS_BIN_DIR") or os.environ.get("RELAY_HARNESS_BIN_DIR"))
+    ap.add_argument("--jaunt", "--relay", dest="jaunt", default=str(ROOT / "target/release/jaunt"))
     ap.add_argument("--out")
     args = ap.parse_args()
-    root = pathlib.Path(tempfile.mkdtemp(prefix="relay-src-")).resolve()
+    root = pathlib.Path(tempfile.mkdtemp(prefix="jaunt-src-")).resolve()
     repo = root / "repo"
     R.scenario.make_repo(repo)
     results = []
@@ -60,7 +60,7 @@ def main():
         home = root / f"home-{target}"
         home.mkdir()
         mock = R.Mock(root / f"mock-{target}")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("RELAY_", "PI_", "ANTHROPIC_", "CODEX_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("JAUNT_", "RELAY_", "PI_", "ANTHROPIC_", "CODEX_"))}
         env.update({"HOME": str(home), "TERM": "xterm-256color", "NO_COLOR": "1"})
         R.SETUP[target](home, mock.port, env)
         res = {"target": target, "harness_version": R.version_of(binary)}
@@ -93,11 +93,11 @@ def main():
             res["harness_reply_ok"] = R.REPLY in out
             sess = find_session(home, target, repo, binary, env)
             res["native_file"] = sess.name if sess else None
-            code, out, err, _ = R.run([args.relay, "to", "json", "--from", str(sess), "--budget", "100000",
+            code, out, err, _ = R.run([args.jaunt, "to", "json", "--from", str(sess), "--budget", "100000",
                                        "--no-git", "--out", str(root / f"{target}.bundle.json"), "--json"],
                                       env, repo, timeout=60)
             if code != 0:
-                raise RuntimeError(f"relay failed: {err[-400:]}")
+                raise RuntimeError(f"jaunt failed: {err[-400:]}")
             bundle = (root / f"{target}.bundle.json").read_text()
             raw_bundle = json.loads(bundle)
             res["parsed_turns"] = len(raw_bundle.get("turns", []))

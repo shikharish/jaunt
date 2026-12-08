@@ -31,7 +31,7 @@ def make_repo(repo: pathlib.Path):
     (repo / "tests").mkdir()
     _git(repo, "init", "-q", "-b", "feat/lockfree-router")
     _git(repo, "config", "user.email", "dev@example.com")
-    _git(repo, "config", "user.name", "Relay Load Test")
+    _git(repo, "config", "user.name", "Jaunt Load Test")
     (repo / "src/router.rs").write_text(
         "use std::sync::Mutex;\n\npub struct Router {\n    table: Mutex<Vec<String>>,\n}\n\n"
         "impl Router {\n    pub fn lookup(&self, path: &str) -> bool {\n"

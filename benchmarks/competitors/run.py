@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Head-to-head: relay vs other session converters, on genuine native sessions.
+"""Head-to-head: jaunt vs other session converters, on genuine native sessions.
 
 1. The real Claude Code and Codex CLIs each run one scripted turn on a real repo (itoa). The local
    fake model replays six shell commands (reads, an edit that plants a compile error, a failing build)
@@ -123,7 +123,7 @@ def setup(target, home, port, env):
 
 
 def base_env(home):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("RELAY_", "PI_", "ANTHROPIC_", "OPENAI_", "CODEX_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("JAUNT_", "RELAY_", "PI_", "ANTHROPIC_", "OPENAI_", "CODEX_"))}
     # CFFIXED_USER_HOME: some tools (ctxmv) find home through macOS APIs that ignore $HOME
     env.update({"HOME": str(home), "CFFIXED_USER_HOME": str(home), "TERM": "xterm-256color", "NO_COLOR": "1"})
     if BIN_DIR:  # converters may call the target CLI (session-migrate calls `opencode`)
@@ -176,11 +176,11 @@ def convert(tool, src_kind, target, src, home, repo, comp):
     # the session file inside this HOME copy
     rel = os.path.relpath(src["file"], src["home"])
     sfile = str(home / rel)
-    if tool == "relay":
-        env.update({"RELAY_CLAUDE_DIR": str(home / ".claude/projects"), "RELAY_CODEX_DIR": str(home / ".codex/sessions"),
-                    "RELAY_PI_DIR": str(home / ".pi/agent/sessions"),
-                    "RELAY_OPENCODE_DIR": str(home / ".local/share/opencode/storage")})
-        cmd = [str(ROOT / "target/release/relay"), "to", target, "--from", sfile, "--repo", str(repo), "--no-git", "--json"]
+    if tool == "jaunt":
+        env.update({"JAUNT_CLAUDE_DIR": str(home / ".claude/projects"), "JAUNT_CODEX_DIR": str(home / ".codex/sessions"),
+                    "JAUNT_PI_DIR": str(home / ".pi/agent/sessions"),
+                    "JAUNT_OPENCODE_DIR": str(home / ".local/share/opencode/storage")})
+        cmd = [str(ROOT / "target/release/jaunt"), "to", target, "--from", sfile, "--repo", str(repo), "--no-git", "--json"]
     elif tool == "session-migrate":
         if target == "opencode":  # session-migrate uses OpenCode's normal HOME/XDG locations
             cmd = [str(smig), "import", sfile, "--to", target, "--cwd", str(repo)]
@@ -205,7 +205,7 @@ def convert(tool, src_kind, target, src, home, repo, comp):
 
 def find_target_session(target, home, repo, src_file, bins, env):
     if target == "codex":
-        before = set(json.loads(os.environ.get("RELAY_COMP_BEFORE", "[]")))
+        before = set(json.loads(os.environ.get("JAUNT_COMP_BEFORE", "[]")))
         files = [f for f in glob.glob(str(home / ".codex/sessions/**/*.jsonl"), recursive=True)
                  if f != src_file and os.path.relpath(f, home) not in before]
         if not files:
@@ -230,8 +230,8 @@ def find_target_session(target, home, repo, src_file, bins, env):
             lst = json.loads(out[out.index("["):])
             return {"id": lst[0]["id"]} if lst else None
         except Exception:
-            # relay writes an export file that must be imported first
-            files = glob.glob(str(home / ".local/share/opencode/storage/relay-imports/*.json"))
+            # jaunt writes an export file that must be imported first
+            files = glob.glob(str(home / ".local/share/opencode/storage/jaunt-imports/*.json"))
             if files:
                 f = max(files, key=os.path.getmtime)
                 R.run([bins["opencode"], "import", f], env, repo, timeout=60)
@@ -283,10 +283,10 @@ def resume(target, sess, home, repo, bins, work, tag):
 
 
 MATRIX = {
-    ("claude", "codex"): ["relay", "session-migrate", "transession", "cc2cx", "ctxmv", "can-bridge"],
-    ("claude", "pi"): ["relay", "session-migrate"],
-    ("claude", "opencode"): ["relay", "session-migrate"],
-    ("codex", "claude"): ["relay", "session-migrate", "transession", "ctxmv", "can-bridge"],
+    ("claude", "codex"): ["jaunt", "session-migrate", "transession", "cc2cx", "ctxmv", "can-bridge"],
+    ("claude", "pi"): ["jaunt", "session-migrate"],
+    ("claude", "opencode"): ["jaunt", "session-migrate"],
+    ("codex", "claude"): ["jaunt", "session-migrate", "transession", "ctxmv", "can-bridge"],
 }
 
 
@@ -306,7 +306,7 @@ def main():
         LONG_READS.extend((big * 10)[: args.long])
     bins = {t: R.which(t, args.bin_dir) for t in ("claude", "codex", "opencode", "pi")}
     comp = pathlib.Path(args.comp_dir).resolve()
-    work = pathlib.Path(tempfile.mkdtemp(prefix="relay-comp-")).resolve()
+    work = pathlib.Path(tempfile.mkdtemp(prefix="jaunt-comp-")).resolve()
     natives = {k: make_native(k, bins, work, pathlib.Path(args.repo)) for k in ("claude", "codex")}
     for k, v in natives.items():
         print(f"native {k}: exit {v['exit']}, {v['bytes']} bytes", flush=True)
@@ -322,7 +322,7 @@ def main():
             versions[name] = json.load(open(comp / f"npm/node_modules/{name}/package.json"))["version"]
         except Exception as e:
             versions[name] = str(e)
-    versions["relay"] = "0.1.0 (this repo)"
+    versions["jaunt"] = "0.1.0 (this repo)"
     results = []
     for (src_kind, target), tools in MATRIX.items():
         src = natives[src_kind]
@@ -330,7 +330,7 @@ def main():
             tag = f"{src_kind}-{target}-{tool}"
             home = work / tag / "home"
             shutil.copytree(src["home"], home, symlinks=True)
-            os.environ["RELAY_COMP_BEFORE"] = json.dumps([os.path.relpath(f, home) for f in glob.glob(str(home / ".codex/sessions/**/*.jsonl"), recursive=True)])
+            os.environ["JAUNT_COMP_BEFORE"] = json.dumps([os.path.relpath(f, home) for f in glob.glob(str(home / ".codex/sessions/**/*.jsonl"), recursive=True)])
             rec = {"from": src_kind, "to": target, "tool": tool}
             try:
                 ok, secs, detail = convert(tool, src_kind, target, src, home, src["repo"], comp)

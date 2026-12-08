@@ -72,7 +72,11 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
                 }
             } else if let Some(path) = line.strip_prefix("? ") {
                 let p = path.trim();
-                if !p.starts_with(".relay/") && p != ".relay" {
+                if !p.starts_with(".jaunt/")
+                    && p != ".jaunt"
+                    && !p.starts_with(".relay/")
+                    && p != ".relay"
+                {
                     untracked_files.push(p.to_string());
                 }
             } else if line.starts_with("1 ") || line.starts_with("2 ") {
@@ -87,7 +91,11 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
                 };
                 if let (Some(xy), Some(path)) = (xy, path) {
                     let p = path.trim();
-                    if p.starts_with(".relay/") || p == ".relay" {
+                    if p.starts_with(".jaunt/")
+                        || p == ".jaunt"
+                        || p.starts_with(".relay/")
+                        || p == ".relay"
+                    {
                         continue;
                     }
                     let x = xy[0] as char;

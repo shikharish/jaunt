@@ -1,7 +1,7 @@
-use relay::compact::{CompactOptions, compact_bundle, extract_state};
-use relay::fork::{ForkOptions, cleanup_forks, create_fork};
-use relay::ir::{ExportTarget, Harness};
-use relay::parsers::{HarnessRoots, emit_session, parse_session_bytes, parse_session_file};
+use jaunt::compact::{CompactOptions, compact_bundle, extract_state};
+use jaunt::fork::{ForkOptions, cleanup_forks, create_fork};
+use jaunt::ir::{ExportTarget, Harness};
+use jaunt::parsers::{HarnessRoots, emit_session, parse_session_bytes, parse_session_file};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -185,7 +185,7 @@ fn setup_bench_git_repo(root: &Path) {
     };
     run(&["init", "-q", "-b", "main"]);
     run(&["config", "user.email", "bench@example.com"]);
-    run(&["config", "user.name", "Relay Bench"]);
+    run(&["config", "user.name", "Jaunt Bench"]);
     for i in 0..20 {
         fs::write(
             root.join(format!("src/mod_{:02}.rs", i)),
@@ -229,12 +229,12 @@ fn main() {
         .get(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("benchmarks/results.json"));
-    let relay_bin = args
+    let jaunt_bin = args
         .get(2)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("target/release/relay"));
+        .unwrap_or_else(|| PathBuf::from("target/release/jaunt"));
 
-    let work_dir = std::env::temp_dir().join(format!("relay-bench-{}", std::process::id()));
+    let work_dir = std::env::temp_dir().join(format!("jaunt-bench-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work_dir);
     let repo_dir = work_dir.join("repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -257,7 +257,7 @@ fn main() {
     ];
 
     let mut transcript_results = Vec::new();
-    println!("=== Relay Performance & Information-Retention Benchmarks ===");
+    println!("=== Jaunt Performance & Information-Retention Benchmarks ===");
     println!(
         "{:<14} {:>8} {:>9} {:>9} {:>9} {:>9} {:>10} {:>9} {:>9}",
         "WORKLOAD", "SIZE", "PARSE", "COMPACT", "EMIT", "PIPELINE", "CLI E2E", "SAVED", "RETAINED"
@@ -284,9 +284,11 @@ fn main() {
         // Warmup 1 pass
         {
             let p = parse_session_bytes(Harness::ClaudeCode, &data, Some(&input_path)).unwrap();
-            let mut opts = CompactOptions::default();
-            opts.budget_tokens = budget;
-            opts.attach_git_diff = true;
+            let opts = CompactOptions {
+                budget_tokens: budget,
+                attach_git_diff: true,
+                ..Default::default()
+            };
             let c = compact_bundle(&p, &opts);
             let _ = emit_session(
                 &c,
@@ -302,9 +304,11 @@ fn main() {
             let parsed =
                 parse_session_bytes(Harness::ClaudeCode, &data, Some(&input_path)).unwrap();
             let t1 = Instant::now();
-            let mut opts = CompactOptions::default();
-            opts.budget_tokens = budget;
-            opts.attach_git_diff = true;
+            let opts = CompactOptions {
+                budget_tokens: budget,
+                attach_git_diff: true,
+                ..Default::default()
+            };
             let compacted = compact_bundle(&parsed, &opts);
             let t2 = Instant::now();
             let _emit = emit_session(
@@ -328,9 +332,9 @@ fn main() {
             }
 
             // Real CLI end-to-end timing (process spawn + disk read + parse + compact + git diff + emit)
-            if relay_bin.exists() {
+            if jaunt_bin.exists() {
                 let c0 = Instant::now();
-                let status = Command::new(&relay_bin)
+                let status = Command::new(&jaunt_bin)
                     .args([
                         "to",
                         "codex",
@@ -452,7 +456,7 @@ fn main() {
         }));
     }
 
-    // 2. `relay fork` dirty-worktree creation benchmark (5 runs, median & max)
+    // 2. `jaunt fork` dirty-worktree creation benchmark (5 runs, median & max)
     let fork_src_bytes = generate_transcript(250 * 1024, &repo_dir);
     let fork_src_bundle = parse_session_bytes(Harness::ClaudeCode, &fork_src_bytes, None).unwrap();
     let mut fork_ms_runs = Vec::with_capacity(5);
@@ -463,7 +467,6 @@ fn main() {
             harness_b: Harness::Codex,
             budget_tokens: 12_000,
             worktree_root: None,
-            launch: false,
         };
         let t0 = Instant::now();
         let manifest =
@@ -479,7 +482,7 @@ fn main() {
 
     println!();
     println!(
-        "DIRTY-WORKTREE `relay fork` (2 worktrees + staged/unstaged/binary/untracked + 2 native sessions):"
+        "DIRTY-WORKTREE `jaunt fork` (2 worktrees + staged/unstaged/binary/untracked + 2 native sessions):"
     );
     println!(
         "  median: {:.2}ms  |  min: {:.2}ms  |  max: {:.2}ms  (target: <250ms)",
@@ -546,7 +549,7 @@ fn main() {
     }
     assert!(
         fork_med < 250.0,
-        "relay fork median {:.2}ms exceeded 250ms target!",
+        "jaunt fork median {:.2}ms exceeded 250ms target!",
         fork_med
     );
 }
