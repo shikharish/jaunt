@@ -1,4 +1,4 @@
-use crate::compact::{CompactOptions, compact_bundle, extract_state};
+use crate::compact::{CompactOptions, compact_bundle};
 use crate::fork::{ForkOptions, apply_winner, cleanup_forks, compare_fork, create_fork};
 use crate::ir::{ExportTarget, Harness};
 use crate::parsers::{
@@ -283,6 +283,20 @@ pub fn run(cli: Cli) -> Result<()> {
             if to_stdout && json {
                 bail!("cannot combine `--out -` with `--json` (both write to stdout)");
             }
+            if launch && json {
+                bail!(
+                    "cannot combine `--launch` with `--json` (interactive tool would corrupt JSON output)"
+                );
+            }
+            if launch && dry_run {
+                bail!("cannot combine `--launch` with `--dry-run`");
+            }
+            if launch && matches!(target, ExportTarget::Markdown | ExportTarget::Json) {
+                bail!(
+                    "`--launch` is only supported for tool targets (claude, codex, pi, opencode, agy), not '{}'",
+                    target.slug()
+                );
+            }
 
             let start = Instant::now();
             let explicit_repo = repo.is_some();
@@ -350,35 +364,47 @@ pub fn run(cli: Cli) -> Result<()> {
                 }
             }
 
-            if launch && let Some(ref bin) = emit.launch_binary {
-                if emit.binary_installed {
-                    if target == ExportTarget::Harness(Harness::OpenCode) {
-                        let import_status = Command::new(bin)
-                            .arg("import")
-                            .arg(&emit.output_path)
-                            .current_dir(&compacted.cwd)
-                            .status()
-                            .with_context(|| format!("failed to run '{} import'", bin))?;
-                        if !import_status.success() {
-                            bail!(
-                                "'{} import' exited with status {:?}",
-                                bin,
-                                import_status.code()
-                            );
+            if launch {
+                if let Some(ref bin) = emit.launch_binary {
+                    let launch_cwd = if compacted.cwd.is_dir() {
+                        &compacted.cwd
+                    } else {
+                        &repo_dir
+                    };
+                    if emit.binary_installed {
+                        if target == ExportTarget::Harness(Harness::OpenCode) {
+                            let import_status = Command::new(bin)
+                                .arg("import")
+                                .arg(&emit.output_path)
+                                .current_dir(launch_cwd)
+                                .status()
+                                .with_context(|| format!("failed to run '{} import'", bin))?;
+                            if !import_status.success() {
+                                bail!(
+                                    "'{} import' exited with status {:?}",
+                                    bin,
+                                    import_status.code()
+                                );
+                            }
                         }
-                    }
-                    let status = Command::new(bin)
-                        .args(&emit.launch_args)
-                        .current_dir(&compacted.cwd)
-                        .status()
-                        .with_context(|| format!("failed to launch '{}'", bin))?;
-                    if !status.success() {
-                        bail!("'{}' exited with status {:?}", bin, status.code());
+                        let status = Command::new(bin)
+                            .args(&emit.launch_args)
+                            .current_dir(launch_cwd)
+                            .status()
+                            .with_context(|| format!("failed to launch '{}'", bin))?;
+                        if !status.success() {
+                            bail!("'{}' exited with status {:?}", bin, status.code());
+                        }
+                    } else if !json {
+                        eprintln!(
+                            "note: '{}' is not installed on $PATH; skipping --launch. Run `{}` once installed.",
+                            bin, emit.resume_command
+                        );
                     }
                 } else if !json {
                     eprintln!(
-                        "note: '{}' is not installed on $PATH; skipping --launch. Run `{}` once installed.",
-                        bin, emit.resume_command
+                        "note: skipping --launch because `--out` wrote outside {}'s default session store.",
+                        target.display_name()
                     );
                 }
             }
@@ -437,8 +463,17 @@ pub fn run(cli: Cli) -> Result<()> {
             cleanup,
             json,
         } => {
+            if pick && json {
+                bail!(
+                    "cannot combine `--pick` with `--json` (interactive prompt would corrupt JSON output)"
+                );
+            }
             let repo_dir = resolve_repo_dir(repo)?;
             let report = compare_fork(&repo_dir, fork_id.as_deref(), test_cmd.as_deref())?;
+
+            if !json {
+                ui::print_compare_report(&report);
+            }
 
             let mut chosen = match apply {
                 Some(ref sel)
@@ -454,10 +489,6 @@ pub fn run(cli: Cli) -> Result<()> {
                 }
                 other => other,
             };
-
-            if !json {
-                ui::print_compare_report(&report);
-            }
 
             if chosen.is_none() && pick {
                 print!(
@@ -476,6 +507,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 }
             }
 
+            let mut cleaned = None;
             let applied = if let Some(ref sel) = chosen {
                 let res = apply_winner(&repo_dir, Some(&report.fork_id), sel)?;
                 if !json {
@@ -487,6 +519,7 @@ pub fn run(cli: Cli) -> Result<()> {
                     if !json {
                         ui::print_cleanup_report(&clean);
                     }
+                    cleaned = Some(clean);
                 }
                 Some(res)
             } else {
@@ -499,6 +532,7 @@ pub fn run(cli: Cli) -> Result<()> {
                     serde_json::to_string_pretty(&serde_json::json!({
                         "compare": report,
                         "applied": applied,
+                        "cleanup": cleaned,
                     }))?
                 );
             }
@@ -536,14 +570,13 @@ pub fn run(cli: Cli) -> Result<()> {
             if explicit_repo || bundle.cwd.as_os_str().is_empty() {
                 bundle.cwd = repo_dir.clone();
             }
-            bundle.state = extract_state(&bundle, !no_git, 16_384);
-
             let c_opts = CompactOptions {
                 budget_tokens: budget,
                 attach_git_diff: !no_git,
                 ..Default::default()
             };
             let compacted = compact_bundle(&bundle, &c_opts);
+            bundle.state = compacted.state.clone();
             let projected = compacted
                 .compaction
                 .as_ref()
@@ -601,7 +634,7 @@ pub fn run(cli: Cli) -> Result<()> {
         } => {
             let repo_dir = resolve_repo_dir(repo)?;
             let discovered =
-                discover_sessions(&repo_dir, harness, &roots, if all { limit } else { 200 });
+                discover_sessions(&repo_dir, harness, &roots, if all { limit } else { 0 });
             let (sessions, other_count) = if all {
                 (discovered, 0usize)
             } else {
@@ -633,13 +666,18 @@ pub fn run(cli: Cli) -> Result<()> {
                     .iter()
                     .map(|&h| {
                         let dir = roots.dir_for(h);
+                        let store_exists = dir.is_some_and(|d| {
+                            d.exists()
+                                || (h == Harness::OpenCode
+                                    && d.parent().is_some_and(|p| p.join("opencode.db").is_file()))
+                        });
                         serde_json::json!({
                             "harness": h.slug(),
                             "display_name": h.display_name(),
                             "binary": h.binary_name(),
                             "installed": is_binary_installed(h.binary_name()),
                             "store_dir": dir,
-                            "store_exists": dir.is_some_and(|d| d.exists()),
+                            "store_exists": store_exists,
                         })
                     })
                     .collect();
@@ -654,7 +692,13 @@ pub fn run(cli: Cli) -> Result<()> {
 
 fn resolve_repo_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
     match override_dir {
-        Some(p) => Ok(p),
+        Some(p) => Ok(std::fs::canonicalize(&p).unwrap_or_else(|_| {
+            if p.is_absolute() {
+                p
+            } else {
+                std::env::current_dir().map(|c| c.join(&p)).unwrap_or(p)
+            }
+        })),
         None => std::env::current_dir().context("could not read current working directory"),
     }
 }
@@ -666,19 +710,23 @@ fn resolve_session_path(
 ) -> Result<PathBuf> {
     if let Some(p) = explicit {
         let s = p.to_string_lossy();
-        if p.exists() || s.starts_with("opencode://") {
+        if p.is_file() || s.starts_with("opencode://") {
             return Ok(p);
         }
+        if p.is_dir() {
+            bail!("session path '{}' is a directory, not a file", p.display());
+        }
         // If it looks like a session ID (no path separators, at least 4 chars), look it up across
-        // discovered sessions so users can pass IDs copied from `jaunt list`.
-        if !s.contains('/') && !s.contains('\\') && s.len() >= 4 {
-            let all = discover_sessions(repo_dir, None, roots, 500);
-            if let Some(exact) = all.iter().find(|d| d.session_id == s.as_ref()) {
+        // all discovered sessions so users can pass IDs copied from `jaunt list`.
+        let id_query = s.trim_end_matches('…');
+        if !id_query.contains('/') && !id_query.contains('\\') && id_query.len() >= 4 {
+            let all = discover_sessions(repo_dir, None, roots, 0);
+            if let Some(exact) = all.iter().find(|d| d.session_id == id_query) {
                 return Ok(exact.path.clone());
             }
             let prefix_matches: Vec<_> = all
                 .iter()
-                .filter(|d| d.session_id.starts_with(s.as_ref()))
+                .filter(|d| d.session_id.starts_with(id_query))
                 .collect();
             if prefix_matches.len() == 1 {
                 return Ok(prefix_matches[0].path.clone());
@@ -691,7 +739,7 @@ fn resolve_session_path(
                     .collect();
                 bail!(
                     "session ID prefix '{}' matches multiple sessions ({}); pass a longer prefix or the full path",
-                    s,
+                    id_query,
                     ids.join(", ")
                 );
             }

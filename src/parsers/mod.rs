@@ -356,15 +356,69 @@ pub fn emit_session(
     }
 }
 
-/// Check if an executable exists on `$PATH`.
+/// Check if an executable exists on `$PATH` (or at an explicit path if `bin` contains `/`).
 pub fn is_binary_installed(bin: &str) -> bool {
+    if bin.is_empty() {
+        return false;
+    }
+    let check_exec = |p: &Path| -> bool {
+        let Ok(meta) = fs::metadata(p) else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    };
+    if bin.contains('/') || bin.contains('\\') {
+        return check_exec(Path::new(bin));
+    }
     let Some(path_var) = std::env::var_os("PATH") else {
         return false;
     };
-    std::env::split_paths(&path_var).any(|dir| {
-        let candidate = dir.join(bin);
-        candidate.is_file()
-    })
+    std::env::split_paths(&path_var).any(|dir| check_exec(&dir.join(bin)))
+}
+
+/// Shell-quote a string safely for POSIX shells (escapes single quotes, quotes empty/tilde/dash strings).
+pub(crate) fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && !s.starts_with('~')
+        && !s.starts_with('-')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | ':'))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// Sanitize a tool call ID so strict providers (e.g. Anthropic `^[a-zA-Z0-9_-]+$`) accept it.
+pub(crate) fn sanitize_tool_call_id(raw: &str, fallback_idx: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        format!("call_{}", fallback_idx)
+    } else {
+        cleaned
+    }
 }
 
 /// Discover sessions across all 5 harnesses, sorted by `(matches_repo DESC, modified DESC)`.
@@ -412,13 +466,30 @@ pub fn discover_sessions(
     found
 }
 
-/// Helper: check if `session_cwd` refers to `repo_cwd` (either exact match or nested inside).
+/// Helper: check if `session_cwd` refers to `repo_cwd` (exact match, nested inside `repo_cwd`,
+/// or the git repository root containing `repo_cwd` — never arbitrary ancestor folders like `$HOME`).
 pub fn cwd_matches_repo(session_cwd: Option<&Path>, repo_cwd: &Path) -> bool {
     let Some(sc) = session_cwd else {
         return false;
     };
+    if sc.as_os_str().is_empty() {
+        return false;
+    }
     let sc_norm = fs::canonicalize(sc).unwrap_or_else(|_| sc.to_path_buf());
-    sc_norm == repo_cwd || sc_norm.starts_with(repo_cwd) || repo_cwd.starts_with(&sc_norm)
+    let repo_norm = fs::canonicalize(repo_cwd).unwrap_or_else(|_| repo_cwd.to_path_buf());
+    if sc_norm == repo_norm || sc_norm.starts_with(&repo_norm) {
+        return true;
+    }
+    // If `repo_cwd` is a subdirectory inside a git repo, match sessions saved at that git repo root.
+    if let Ok(git_root) = crate::fork::resolve_git_root(&repo_norm) {
+        let root_norm = fs::canonicalize(&git_root).unwrap_or(git_root);
+        if sc_norm == root_norm
+            || (sc_norm.starts_with(&root_norm) && repo_norm.starts_with(&sc_norm))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn file_mtime_epoch(path: &Path) -> (u64, u64) {
@@ -438,7 +509,13 @@ pub fn file_mtime_epoch(path: &Path) -> (u64, u64) {
 
 /// Encode a path for Claude Code project directory naming (`/Users/a/b` -> `-Users-a-b`).
 pub fn encode_claude_project_dir(cwd: &Path) -> String {
-    cwd.to_string_lossy()
+    let raw = cwd.to_string_lossy();
+    let trimmed = if raw.len() > 1 {
+        raw.trim_end_matches(['/', '\\'])
+    } else {
+        raw.as_ref()
+    };
+    trimmed
         .chars()
         .map(|c| {
             if c == '/' || c == '\\' || c == '.' {
@@ -452,7 +529,7 @@ pub fn encode_claude_project_dir(cwd: &Path) -> String {
 
 /// Encode a path for Pi session directory naming (`/Users/a/b` -> `--Users-a-b--`).
 pub fn encode_pi_project_dir(cwd: &Path) -> String {
-    let trimmed = cwd.to_string_lossy().trim_matches('/').to_string();
+    let trimmed = cwd.to_string_lossy().trim_matches(['/', '\\']).to_string();
     let slug: String = trimmed
         .chars()
         .map(|c| if c == '/' || c == '\\' { '-' } else { c })

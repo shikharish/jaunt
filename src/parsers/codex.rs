@@ -426,7 +426,9 @@ pub fn write(
         }
     };
 
-    if let Some(parent) = out_path.parent() {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
@@ -462,13 +464,30 @@ pub fn write(
         }
     }))?;
 
-    // 2. turn_context
+    // 2. turn_context (only preserve model if same harness or OpenAI model family)
+    let codex_model = bundle
+        .model
+        .as_deref()
+        .and_then(|m| {
+            let bare = m.rsplit('/').next().unwrap_or(m);
+            if bundle.source_harness == Harness::Codex
+                || bare.starts_with("gpt-")
+                || bare.starts_with("o3")
+                || bare.starts_with("o4")
+                || bare.contains("codex")
+            {
+                Some(bare.to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "gpt-5-codex".to_string());
     write_obj(&json!({
         "timestamp": now_iso,
         "type": "turn_context",
         "payload": {
             "cwd": cwd_str,
-            "model": bundle.model.clone().unwrap_or_else(|| "gpt-5-codex".to_string()),
+            "model": codex_model,
             "approval_policy": "on-request",
             "sandbox_policy": { "mode": "workspace-write" }
         }
@@ -512,6 +531,20 @@ pub fn write(
         }
 
         for tr in &turn.tool_results {
+            if tr.tool_call_id.is_empty() {
+                if !tr.content.trim().is_empty() {
+                    write_obj(&json!({
+                        "timestamp": ts,
+                        "type": "response_item",
+                        "payload": {
+                            "type": "message",
+                            "role": "user",
+                            "content": [{ "type": "input_text", "text": format!("[{} output]\n{}", tr.tool_name, tr.content.trim()) }]
+                        }
+                    }))?;
+                }
+                continue;
+            }
             let mut payload = json!({
                 "type": "function_call_output",
                 "call_id": tr.tool_call_id,
@@ -532,14 +565,30 @@ pub fn write(
     w.flush()?;
 
     let bin = Harness::Codex.binary_name();
+    let (resume_command, launch_binary, launch_args) = if out_override.is_some() {
+        (
+            format!(
+                "# written to {} (omit --out to write into Codex's store for `codex resume`)",
+                crate::parsers::shell_quote(&out_path.to_string_lossy())
+            ),
+            None,
+            Vec::new(),
+        )
+    } else {
+        (
+            format!("codex resume {}", new_session_id),
+            Some(bin.to_string()),
+            vec!["resume".to_string(), new_session_id.to_string()],
+        )
+    };
     Ok(EmitResult {
         target: Harness::Codex.slug().to_string(),
         session_id: new_session_id.to_string(),
         output_path: out_path,
         bytes_written,
-        resume_command: format!("codex resume {}", new_session_id),
-        launch_binary: Some(bin.to_string()),
-        launch_args: vec!["resume".to_string(), new_session_id.to_string()],
+        resume_command,
+        launch_binary,
+        launch_args,
         binary_installed: is_binary_installed(bin),
     })
 }
@@ -558,7 +607,7 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
         if size_bytes == 0 {
             continue;
         }
-        let head = read_head_bytes(&path, 4096);
+        let head = read_head_bytes(&path, 65_536);
         let mut cwd: Option<PathBuf> = None;
         let mut session_id = path
             .file_stem()

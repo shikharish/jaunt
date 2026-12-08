@@ -331,7 +331,9 @@ pub fn write(
         }
     };
 
-    if let Some(parent) = out_path.parent() {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
@@ -345,37 +347,82 @@ pub fn write(
     let now = Utc::now().to_rfc3339();
     let mut prev_uuid: Option<String> = None;
 
-    for turn in &bundle.turns {
+    // Only keep model IDs that Claude Code/Anthropic understands; otherwise use a valid Claude default.
+    let claude_model = bundle
+        .model
+        .as_deref()
+        .and_then(|m| {
+            let bare = m.rsplit('/').next().unwrap_or(m);
+            if bundle.source_harness == Harness::ClaudeCode || bare.starts_with("claude") {
+                Some(bare.to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "claude-sonnet-4-6".to_string());
+
+    // Map foreign tool call IDs consistently to Anthropic-safe `^[a-zA-Z0-9_-]+$` IDs.
+    let mut id_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut next_id_seq = 0usize;
+    let mut map_call_id = |raw: &str| -> String {
+        if let Some(existing) = id_map.get(raw) {
+            return existing.clone();
+        }
+        next_id_seq += 1;
+        let base = crate::parsers::sanitize_tool_call_id(raw, next_id_seq);
+        let mapped = if id_map.values().any(|v| v == &base) {
+            format!("{}_{}", &base[..base.len().min(56)], next_id_seq)
+        } else {
+            base
+        };
+        id_map.insert(raw.to_string(), mapped.clone());
+        mapped
+    };
+
+    let mut idx = 0usize;
+    while idx < bundle.turns.len() {
+        let turn = &bundle.turns[idx];
         let uuid = uuid::Uuid::new_v4().to_string();
         let ts = turn.timestamp.clone().unwrap_or_else(|| now.clone());
 
         let record = match turn.role {
-            Role::System => json!({
-                "type": "system",
-                "subtype": "jaunt_context",
-                "uuid": uuid,
-                "parentUuid": prev_uuid,
-                "sessionId": new_session_id,
-                "timestamp": ts,
-                "cwd": cwd_str,
-                "gitBranch": branch_str,
-                "isSidechain": false,
-                "version": "2.1.0",
-                "content": turn.text,
-            }),
+            Role::System => {
+                idx += 1;
+                json!({
+                    "type": "system",
+                    "subtype": "jaunt_context",
+                    "uuid": uuid,
+                    "parentUuid": prev_uuid,
+                    "sessionId": new_session_id,
+                    "timestamp": ts,
+                    "cwd": cwd_str,
+                    "gitBranch": branch_str,
+                    "isSidechain": false,
+                    "version": "2.1.0",
+                    "content": turn.text,
+                })
+            }
             Role::User => {
                 let mut blocks: Vec<Value> = Vec::new();
                 if !turn.text.trim().is_empty() {
                     blocks.push(json!({ "type": "text", "text": turn.text }));
                 }
                 for tr in &turn.tool_results {
-                    blocks.push(json!({
-                        "type": "tool_result",
-                        "tool_use_id": tr.tool_call_id,
-                        "content": tr.content,
-                        "is_error": tr.is_error,
-                    }));
+                    if !tr.tool_call_id.is_empty() {
+                        blocks.push(json!({
+                            "type": "tool_result",
+                            "tool_use_id": map_call_id(&tr.tool_call_id),
+                            "content": tr.content,
+                            "is_error": tr.is_error,
+                        }));
+                    } else if !tr.content.trim().is_empty() {
+                        blocks.push(json!({
+                            "type": "text",
+                            "text": format!("[{} output]\n{}", tr.tool_name, tr.content.trim()),
+                        }));
+                    }
                 }
+                idx += 1;
                 json!({
                     "type": "user",
                     "uuid": uuid,
@@ -393,18 +440,27 @@ pub fn write(
                 })
             }
             Role::Tool => {
-                let blocks: Vec<Value> = turn
-                    .tool_results
-                    .iter()
-                    .map(|tr| {
-                        json!({
-                            "type": "tool_result",
-                            "tool_use_id": tr.tool_call_id,
-                            "content": tr.content,
-                            "is_error": tr.is_error,
-                        })
-                    })
-                    .collect();
+                // Merge consecutive `Role::Tool` turns (e.g. parallel calls from Codex/Pi/Agy)
+                // into a single Claude `user` message so all `tool_result` blocks answer the preceding assistant turn together.
+                let mut blocks: Vec<Value> = Vec::new();
+                while idx < bundle.turns.len() && bundle.turns[idx].role == Role::Tool {
+                    for tr in &bundle.turns[idx].tool_results {
+                        if !tr.tool_call_id.is_empty() {
+                            blocks.push(json!({
+                                "type": "tool_result",
+                                "tool_use_id": map_call_id(&tr.tool_call_id),
+                                "content": tr.content,
+                                "is_error": tr.is_error,
+                            }));
+                        } else if !tr.content.trim().is_empty() {
+                            blocks.push(json!({
+                                "type": "text",
+                                "text": format!("[{} output]\n{}", tr.tool_name, tr.content.trim()),
+                            }));
+                        }
+                    }
+                    idx += 1;
+                }
                 json!({
                     "type": "user",
                     "uuid": uuid,
@@ -429,13 +485,20 @@ pub fn write(
                     blocks.push(json!({ "type": "text", "text": turn.text }));
                 }
                 for tc in &turn.tool_calls {
+                    // Anthropic requires `tool_use.input` to be a JSON object.
+                    let input_obj = match &tc.arguments {
+                        Value::Object(_) => tc.arguments.clone(),
+                        Value::Null => json!({}),
+                        other => json!({ "value": other }),
+                    };
                     blocks.push(json!({
                         "type": "tool_use",
-                        "id": tc.id,
+                        "id": map_call_id(&tc.id),
                         "name": tc.name,
-                        "input": tc.arguments,
+                        "input": input_obj,
                     }));
                 }
+                idx += 1;
                 json!({
                     "type": "assistant",
                     "uuid": uuid,
@@ -448,7 +511,7 @@ pub fn write(
                     "version": "2.1.0",
                     "message": {
                         "role": "assistant",
-                        "model": bundle.model.clone().unwrap_or_else(|| "claude-sonnet-4-6".to_string()),
+                        "model": claude_model,
                         "content": blocks,
                     }
                 })
@@ -474,14 +537,30 @@ pub fn write(
     w.flush()?;
 
     let bin = Harness::ClaudeCode.binary_name();
+    let (resume_command, launch_binary, launch_args) = if out_override.is_some() {
+        (
+            format!(
+                "# written to {} (omit --out to write into Claude Code's store for `claude --resume`)",
+                crate::parsers::shell_quote(&out_path.to_string_lossy())
+            ),
+            None,
+            Vec::new(),
+        )
+    } else {
+        (
+            format!("claude --resume {}", new_session_id),
+            Some(bin.to_string()),
+            vec!["--resume".to_string(), new_session_id.to_string()],
+        )
+    };
     Ok(EmitResult {
         target: Harness::ClaudeCode.slug().to_string(),
         session_id: new_session_id.to_string(),
         output_path: out_path,
         bytes_written,
-        resume_command: format!("claude --resume {}", new_session_id),
-        launch_binary: Some(bin.to_string()),
-        launch_args: vec!["--resume".to_string(), new_session_id.to_string()],
+        resume_command,
+        launch_binary,
+        launch_args,
         binary_installed: is_binary_installed(bin),
     })
 }
@@ -501,7 +580,7 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
         if size_bytes == 0 {
             continue;
         }
-        let head = read_head_bytes(&path, 4096);
+        let head = read_head_bytes(&path, 65_536);
         let mut cwd: Option<PathBuf> = None;
         let mut session_id = path
             .file_stem()

@@ -348,7 +348,9 @@ pub fn write(
         }
     };
 
-    if let Some(parent) = out_path.parent() {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
@@ -412,7 +414,7 @@ pub fn write(
         if turn.role == Role::Tool || (!turn.tool_results.is_empty() && turn.text.is_empty()) {
             let mut orphan_summaries = Vec::new();
             for tr in &turn.tool_results {
-                if !tr.tool_call_id.is_empty() && prev_emitted_call_ids.contains(&tr.tool_call_id) {
+                if !tr.tool_call_id.is_empty() && prev_emitted_call_ids.remove(&tr.tool_call_id) {
                     let id = short_id();
                     write_obj(&json!({
                         "type": "message",
@@ -438,7 +440,6 @@ pub fn write(
                     ));
                 }
             }
-            prev_emitted_call_ids.clear();
             if !orphan_summaries.is_empty() {
                 let id = short_id();
                 write_obj(&json!({
@@ -457,21 +458,47 @@ pub fn write(
             continue;
         }
 
-        // Only emit toolCall blocks if the immediately following turn has matching tool_results
-        let next_result_ids: std::collections::HashSet<&str> = bundle
-            .turns
-            .get(turn_idx + 1)
-            .filter(|nt| {
-                nt.role == Role::Tool || (!nt.tool_results.is_empty() && nt.text.is_empty())
-            })
-            .map(|nt| {
-                nt.tool_results
-                    .iter()
-                    .map(|r| r.tool_call_id.as_str())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
+        // Handle mixed `Role::User` turns that carry both tool_results and text (e.g. Claude Code).
+        if turn.role == Role::User && !turn.tool_results.is_empty() {
+            for tr in &turn.tool_results {
+                if !tr.tool_call_id.is_empty() && prev_emitted_call_ids.remove(&tr.tool_call_id) {
+                    let id = short_id();
+                    write_obj(&json!({
+                        "type": "message",
+                        "id": id,
+                        "parentId": parent_id,
+                        "timestamp": ts,
+                        "message": {
+                            "role": "toolResult",
+                            "toolCallId": tr.tool_call_id,
+                            "toolName": tr.tool_name,
+                            "content": [{ "type": "text", "text": tr.content }],
+                            "isError": tr.is_error,
+                            "durationMs": tr.duration_ms.unwrap_or(0),
+                            "timestamp": now_ms
+                        }
+                    }))?;
+                    parent_id = Some(id);
+                }
+            }
+        }
+
+        // Collect tool_result IDs across ALL consecutive following tool-result turns (supports parallel tool calls).
+        let mut next_result_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for nt in bundle.turns.iter().skip(turn_idx + 1) {
+            if nt.role == Role::Tool || !nt.tool_results.is_empty() {
+                for r in &nt.tool_results {
+                    if !r.tool_call_id.is_empty() {
+                        next_result_ids.insert(r.tool_call_id.as_str());
+                    }
+                }
+                if nt.role == Role::User && !nt.text.is_empty() {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
 
         prev_emitted_call_ids.clear();
 
@@ -489,9 +516,7 @@ pub fn write(
             }),
             Role::Assistant => {
                 let mut content = Vec::new();
-                if let Some(ref th) = turn.thinking {
-                    content.push(json!({ "type": "thinking", "thinking": th }));
-                }
+                // Omit unsigned `thinking` blocks so Anthropic/Pi APIs never reject missing signatures.
                 let mut text_body = turn.text.clone();
                 let mut emitted_calls = 0usize;
                 for tc in &turn.tool_calls {
@@ -516,10 +541,7 @@ pub fn write(
                     }
                 }
                 if !text_body.is_empty() {
-                    content.insert(
-                        if turn.thinking.is_some() { 1 } else { 0 },
-                        json!({ "type": "text", "text": text_body }),
-                    );
+                    content.insert(0, json!({ "type": "text", "text": text_body }));
                 }
                 if content.is_empty() {
                     continue;
@@ -615,7 +637,7 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
         if size_bytes == 0 {
             continue;
         }
-        let head = read_head_bytes(&path, 2048);
+        let head = read_head_bytes(&path, 65_536);
         let mut cwd: Option<PathBuf> = None;
         let mut session_id = path
             .file_stem()

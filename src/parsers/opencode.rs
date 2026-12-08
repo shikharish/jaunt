@@ -69,7 +69,9 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
         // <storage>/session/<project>/<session_id>.json
         // <storage>/message/<session_id>/<msg_id>.json
         // <storage>/part/<msg_id>/<part_id>.json
-        if let Some(storage_root) = path
+        if !is_safe_path_component(&session_id) {
+            bundle.parse_warnings += 1;
+        } else if let Some(storage_root) = path
             .parent()
             .and_then(|p| p.parent())
             .and_then(|p| p.parent())
@@ -92,23 +94,27 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
                     };
                     let msg_id = msg_info.get("id").and_then(|v| v.as_str()).unwrap_or("");
                     let mut parts = Vec::new();
-                    let pdir = part_root.join(msg_id);
-                    if pdir.is_dir() {
-                        let mut pfiles: Vec<PathBuf> = fs::read_dir(&pdir)
-                            .into_iter()
-                            .flatten()
-                            .flatten()
-                            .map(|e| e.path())
-                            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-                            .collect();
-                        pfiles.sort();
-                        for pf in pfiles {
-                            if let Ok(pb) = fs::read(&pf)
-                                && let Ok(pv) = serde_json::from_slice::<Value>(&pb)
-                            {
-                                parts.push(pv);
+                    if is_safe_path_component(msg_id) {
+                        let pdir = part_root.join(msg_id);
+                        if pdir.is_dir() {
+                            let mut pfiles: Vec<PathBuf> = fs::read_dir(&pdir)
+                                .into_iter()
+                                .flatten()
+                                .flatten()
+                                .map(|e| e.path())
+                                .filter(|p| p.extension().is_some_and(|e| e == "json"))
+                                .collect();
+                            pfiles.sort();
+                            for pf in pfiles {
+                                if let Ok(pb) = fs::read(&pf)
+                                    && let Ok(pv) = serde_json::from_slice::<Value>(&pb)
+                                {
+                                    parts.push(pv);
+                                }
                             }
                         }
+                    } else if !msg_id.is_empty() {
+                        bundle.parse_warnings += 1;
                     }
                     let combined = json!({ "info": msg_info, "parts": parts });
                     ingest_opencode_message(&combined, &mut bundle);
@@ -448,7 +454,9 @@ pub fn write(
             base.join("jaunt-imports").join(format!("{}.json", ses_id))
         }
     };
-    if let Some(parent) = out_path.parent() {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
@@ -552,9 +560,9 @@ pub fn write(
                 }));
             }
         } else {
-            for tr in orphan_results {
+            for (oi, tr) in orphan_results.into_iter().enumerate() {
                 let call_id = if tr.tool_call_id.is_empty() {
-                    format!("jaunt_orphan_{}", counter)
+                    format!("jaunt_orphan_{}_{}", counter, oi)
                 } else {
                     tr.tool_call_id.clone()
                 };
@@ -675,8 +683,11 @@ pub(crate) fn opencode_bin() -> String {
 /// OpenCode 1.x stores sessions in SQLite (`opencode.db`). Its own `export` command is the stable
 /// way to read one, so jaunt asks it instead of depending on the database schema.
 pub fn export_via_cli(session_id: &str) -> Result<Vec<u8>> {
+    if session_id.is_empty() || session_id.starts_with('-') {
+        anyhow::bail!("invalid OpenCode session ID '{}'", session_id);
+    }
     let out = std::process::Command::new(opencode_bin())
-        .args(["export", session_id])
+        .args(["export", "--", session_id])
         .output()
         .with_context(|| "failed to run `opencode export` (is OpenCode installed?)")?;
     if !out.status.success() {
@@ -739,13 +750,25 @@ pub fn discover_via_cli(roots: &HarnessRoots, repo_cwd: &Path, out: &mut Vec<Dis
 
 pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) {
     let mut files = Vec::new();
+    let seen_ids: std::collections::HashSet<String> = out
+        .iter()
+        .filter(|s| s.harness == Harness::OpenCode)
+        .map(|s| s.session_id.clone())
+        .collect();
     walk_files(
         root,
         4,
         &|p| {
-            p.extension().is_some_and(|e| e == "json")
-                && !p.to_string_lossy().contains("/part/")
-                && !p.to_string_lossy().contains("/message/")
+            if !p.extension().is_some_and(|e| e == "json") {
+                return false;
+            }
+            let rel = p.strip_prefix(root).unwrap_or(p);
+            !rel.components().any(|c| {
+                matches!(
+                    c.as_os_str().to_str(),
+                    Some("part" | "message" | "jaunt-imports" | "relay-imports")
+                )
+            })
         },
         &mut files,
     );
@@ -763,6 +786,9 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
         let Some(id) = info.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
+        if seen_ids.contains(id) {
+            continue;
+        }
         let cwd = info
             .get("directory")
             .or_else(|| info.get("cwd"))
@@ -779,4 +805,14 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
             matches_repo,
         });
     }
+}
+
+fn is_safe_path_component(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && !s.contains('/')
+        && !s.contains('\\')
+        && !s.contains('\0')
+        && !Path::new(s).is_absolute()
 }

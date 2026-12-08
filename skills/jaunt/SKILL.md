@@ -49,6 +49,8 @@ jaunt compare --test-cmd "cargo test" --apply auto --cleanup
 
 ## Notes
 
-- All compaction uses fixed rules locally. No model calls and no network traffic.
-- Antigravity (`agy`) has no native resume; `jaunt to agy` writes a handoff file and prints an `agy -i` command to start a seeded chat.
+- All compaction uses fixed rules locally (default 12,000-token budget). No model calls and no network traffic.
+- Existing sessions are never modified; `jaunt` writes new files and excludes `.jaunt/` via `.git/info/exclude`.
+- `jaunt fork` sets up two dirty worktrees and native sessions for you to open and run agents in; `jaunt compare --apply` checks that your primary working tree has not changed since the fork.
+- Antigravity (`agy`) has no native resume; `jaunt to agy` writes a handoff file and prints a short `agy -i` command referencing it.
 - Use `--no-git` when moving an old session whose working tree has changed since then.

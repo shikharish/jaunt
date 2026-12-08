@@ -315,8 +315,8 @@ pub fn print_fork_manifest(m: &ForkManifest) {
         println!("    worktree  {}", slot.worktree_path.display());
         println!("    session   {}", slot.emit.output_path.display());
         println!(
-            "    launch    cd '{}' && {}",
-            slot.worktree_path.display(),
+            "    launch    cd {} && {}",
+            crate::parsers::shell_quote(&slot.worktree_path.to_string_lossy()),
             slot.emit.resume_command
         );
     }
@@ -407,6 +407,22 @@ pub fn print_compare_report(r: &CompareReport) {
         }
     }
 
+    for (tag, slot) in [("A", &r.slot_a), ("B", &r.slot_b)] {
+        if let Some(ref tr) = slot.test_result
+            && !tr.passed
+            && !tr.output_tail.trim().is_empty()
+        {
+            println!();
+            println!(
+                "  [{}] {} — failing test output (exit {}):",
+                tag, slot.label, tr.exit_code
+            );
+            for line in tr.output_tail.lines() {
+                println!("    {}", line);
+            }
+        }
+    }
+
     println!();
     if let Some(ref w) = r.recommended_winner {
         let line = format!("  RECOMMENDED WINNER: {} — {}", w, r.reason);
@@ -465,11 +481,7 @@ pub fn print_session_list(sessions: &[DiscoveredSession]) {
     println!("  {}", "-".repeat(86));
     for s in sessions {
         let mark = if s.matches_repo { "*" } else { " " };
-        let short_id = if s.session_id.len() > 16 {
-            format!("{}…", &s.session_id[..15])
-        } else {
-            s.session_id.clone()
-        };
+        let short_id: String = s.session_id.chars().take(16).collect();
         println!(
             "  {:<5} {:<12} {:<10} {:<18} {}",
             mark,
@@ -506,7 +518,11 @@ pub fn print_doctor(roots: &HarnessRoots) {
     for h in Harness::ALL {
         let cli_ok = is_binary_installed(h.binary_name());
         let dir = roots.dir_for(h);
-        let dir_ok = dir.is_some_and(|d| d.exists());
+        let dir_ok = dir.is_some_and(|d| {
+            d.exists()
+                || (h == Harness::OpenCode
+                    && d.parent().is_some_and(|p| p.join("opencode.db").is_file()))
+        });
         let dir_str = dir
             .map(|d| d.display().to_string())
             .unwrap_or_else(|| "(unset)".to_string());

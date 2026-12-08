@@ -4,11 +4,12 @@ Measured on 2026-12-08 on an Apple M5 Pro (macOS 26) against Claude Code 2.1.337
 OpenCode 1.19.6 and Pi 1.8.0. Every script is in `benchmarks/`, and every number below comes from
 the JSON file named next to it.
 
-> **Rename note:** The heavy multi-hour runs (task completion, mass load, competitors, 60k fuzz,
-> 1 GB scale, `fork_real`, continuation Q&A) ran right before the project was renamed from `relay`
-> to `jaunt`, so older JSON keys still say `relay`. After the rename, `cargo test`, `cli_matrix.py`,
-> `run_bench.sh`, `harness_load/run.py`, and `harness_load/source_parse.py` were re-run directly on
-> `jaunt` and all passed.
+> **Rename & hardening note:** The heavy multi-hour runs (task completion, mass load, competitors,
+> 60k fuzz, 1 GB scale, `fork_real`, continuation Q&A) ran right before the project was renamed from
+> `relay` to `jaunt`, so older JSON keys still say `relay`. After the rename and a post-critique
+> hardening pass, `cargo test` (26/26), `cli_matrix.py` (37/37), `run_bench.sh`, `harness_load/run.py`
+> (5/5), `harness_load/source_parse.py` (4/4), and a 5,000-case fuzz regression check (0 dangling
+> calls, 0 over budget) were re-run directly on `jaunt` and all passed.
 
 ## Summary
 
@@ -18,10 +19,10 @@ the JSON file named next to it.
 | Do real tools open jaunt's sessions? | 372/372 (93 real sessions × 4 tools), 0 API-rule violations |
 | Can jaunt read real tools' sessions? | 4/4 tools |
 | Against other converters? | Same facts carried; 6–9× fewer tokens on long sessions; fastest |
-| Does it break on bad input? | 0 crashes in 60,000 mutated sessions; never over budget |
-| Does state survive many hops? | Through 6 hops: 380/381 goals, 882/882 kept edited files, 180/192 error lines |
+| Does it break on bad input? | 0 crashes in 60,000 mutated sessions; 0 over budget (for budgets ≥ 200 in that run; later fixed down to budget 0) |
+| Does state survive many hops? | Through 6 hops: 380/381 goals, 882/930 edited files (48 lost at hop 0, 882/882 kept hops 1–6), 180/192 error lines |
 | Big inputs? | 1 GB session in 1.5 s (2.5 GB peak memory); fork of a 16,683-file repo in 4.8 s |
-| `fork` + `compare` with real agents | 8/8 races merged cleanly; picked the passing slot both times one failed |
+| `fork` + `compare` with real agents | 8/8 races merged cleanly and passed hidden tests on primary; Round 2 both passed 4/4 (2 tighter-diff wins, 2 ties); Round 1 had a wrapper bug (see Section 6) |
 
 Bugs found and fixed during this round are listed at the end, along with one retracted claim.
 
@@ -59,9 +60,13 @@ Opus summary all finished **20/20** again.
 **Reading it.**
 - Any handoff that carries the earlier conversation lets the next agent finish these tasks.
 - Only "last message only" fails, because part 3's spec exists only in the first message.
-- **jaunt matches the alternatives here; it doesn't beat them.** These sessions are 10k–30k tokens
-  and fit easily in one model's context, so this benchmark can't show the benefit of a size limit.
-  Section 3 shows that.
+- **jaunt matches the alternatives here; it doesn't beat them.** These sessions are small
+  (3.5k–8.8k tokens) and fit easily in one model's context, so this benchmark can't show the benefit
+  of a size limit. Section 3 shows that.
+- **Cost and speed on these short runs:** at the first-call stop, jaunt averaged $0.059 / 26.3 s vs
+  Opus summary ($0.045 / 21.1 s), full session ($0.047 / 22.8 s), and newest tail ($0.051 / 17.2 s),
+  because the pre-hardening compactor measured fit before stripping system/thinking tokens and
+  expanded short transcripts. Post-hardening `fits` checks post-strip tokens.
 
 ## 2. Do real tools open jaunt's sessions, and can jaunt read theirs?
 
@@ -117,7 +122,10 @@ genuine native sessions.
   - 8/8: jaunt, session-migrate, transession and can-bridge
   - 7/8: ctxmv (drops the user's constraint) and cc2cx (drops the decision)
 - **The difference is size.** Full-copy converters send everything, 6–9× more tokens on long
-  sessions. jaunt stays near its budget and still carries every planted fact.
+  sessions. jaunt stays near its 12k session budget and carries 8/8 planted facts; the 25k–26k
+  totals sent to the model include ~13–15k tokens of the target CLI's own system prompt and tool
+  schemas. `ctxmv` sent fewer tokens on Codex → Claude (8/8 in 13k), while dropping one fact on
+  Claude → Codex (7/8 in 22k).
 - **Breadth:** session-migrate supports more tools overall (18 targets).
 
 ## 4. Robustness
@@ -128,14 +136,17 @@ genuine native sessions.
 - **Fuzzing:** 60,000 mutated sessions, 360,000 parse attempts. Seeds are real and native files in all
   5 formats; 14 mutation kinds include truncation, byte flips, invalid UTF-8, line edits, JSON type
   changes, 2 MB lines and mixed formats.
-  - Results: **0 crashes, 0 over budget, 0 write errors, 0 read-back errors** (251,482 read-backs).
-    Output was deterministic in all 14,762 checks.
-  - About 0.01% of compactions keep a tool call without a result inside damaged input.
+  - Results: **0 crashes, 0 over budget (budgets ≥ 200 in this run), 0 write errors, 0 read-back
+    errors** (251,482 read-backs). Output was deterministic in all 14,762 checks.
+  - About 0.01% of compactions (31 cases) kept a non-last tool call without a result because
+    `repair_tool_pairs` froze `last` before insertions; fixed in the post-critique hardening pass
+    along with exact budget enforcement down to `--budget 0` (0 dangling calls and 0 over budget in
+    a fresh 5,000-case fuzz check).
 - **Corpus:** 390 real sessions, each converted to all 7 formats and read back, with 0 failures.
   A 6-hop chain (Claude → Codex → Pi → OpenCode → Antigravity → Claude) completed for all 390, within
   budget at every hop. After 6 hops:
   - 380/381 goals kept
-  - all 882 edited files found at hop 0 kept (930 detected overall)
+  - 882/930 edited files kept (48 lost at hop 0, then 882/882 held steady across hops 1–6)
   - 180/192 error lines kept
 - **CLI matrix:** 37/37 cases, covering every command plus `--out -` stdout, missing, empty, binary
   and unwritable files, a bad target, a budget of 0, a non-git folder and unicode paths. No panics.
@@ -164,25 +175,40 @@ files and a changed binary:
 **Setup.** jaunt forked 4 stopped mid-task repos. Slot A: Sonnet resumed jaunt's native Pi session.
 Slot B: Opus started from the markdown handoff. `jaunt compare` ran the hidden tests in both slots,
 then `--apply` merged the winner. 2 rounds = 8 races.
-- When one slot failed (2 races), compare picked the passing slot.
-- When both passed, it picked the smaller diff, or reported a tie when the diffs were equal.
+- **Round 2** (`fork_real_results.json`): both slots passed hidden tests in all 4 tasks. `compare`
+  picked the smaller diff twice (`pi` 73 vs 74 lines on `tomli`; `codex` 164 vs 166 lines on
+  `termcolor`) and reported exact ties twice (`simplejson`, `itoa`).
+- **Round 1** (`fork_real_results_run1.jsonl`): `pi` passed 4/4 and `codex` passed 2/4 (`termcolor`
+  and `itoa` failed). An early wrapper-script bug in `run.py` didn't unwrap the nested `compare`
+  JSON key, so `recommended` logged `null` on all 4 rows and the script fell back to `applied_on_tie`
+  picking the passing `pi` slot. (Fixed in `run.py` before Round 2.)
 - After `--apply`, the primary repo passed the hidden tests in 8/8 races.
 - `--cleanup` left 0 worktrees and 0 `jaunt/*` branches.
 
 ## 7. Code health
 
-- `cargo test`: 22/22.
+- `cargo test`: 26/26 (unit + round-trip + fork/CLI e2e + post-critique regression tests).
 - `cargo clippy --all-targets -- -D warnings`: 0 warnings.
 - `cargo fmt --check`: clean.
 - `cargo audit`: 0 vulnerabilities in 80 crates. One notice: `chrono` is flagged as unmaintained.
 - Line coverage from the Rust tests: 74% (functions 74%), not counting the Python harnesses above.
 
-## 8. Earlier today: can a new model answer questions about the work?
+## 8. Continuation Q&A: can a new model answer questions about the work?
 
-See [`continuation_results.json`](continuation_results.json) and the README.
-- Coding: jaunt 81%, Opus summary 85%.
-- Research: jaunt 71%, Opus summary 73%.
-- Both gaps are within noise.
+See [`continuation_results.json`](continuation_results.json). Unseen sets: 6 coding sessions cut to
+2,000 tokens and 13 real Antigravity sessions cut to 8,000 tokens; 3 repetitions each; Opus 5.5
+wrote and blind-graded the questions, Sonnet 5.5 answered.
+
+| Strategy | Coding (2k budget) | Coding median tok | Research (8k budget) | Research median tok | Median time |
+|---|---:|---:|---:|---:|---:|
+| **jaunt** | **81.0%** | 1,753 | **70.9%** | 7,409 | 6.6–8.0 ms |
+| Newest tail (`tail`) | 81.0% | 2,000 | 69.0% | 7,996 | 0 ms |
+| Opus 5.5 summary | 85.2% | 1,017 | 72.9% | 1,433 | 14.1–21.3 s |
+| jaunt before | 60.6% | 1,583 | 61.3% | 1,090 | ~8 ms |
+
+All three top strategies (jaunt, newest tail, Opus summary) sit within each other's 95% confidence
+intervals. Opus summary uses far fewer tokens (1,017 / 1,433) at the cost of a 14–21 s model call;
+jaunt runs locally in ~7–8 ms and works even after a tool hits its rate limit.
 
 ---
 
@@ -203,20 +229,28 @@ See [`continuation_results.json`](continuation_results.json) and the README.
 7. **Damaged logs:** tool results without their call, and calls without results, were passed through.
    Now they're repaired before writing.
 8. **Auto-discovery:** `jaunt to` in a folder with no sessions silently took the newest session from
-   **another** project. It now refuses and points to `--from`.
+   **another** project. It now refuses and points to `--from`, and `cwd_matches_repo` no longer leaks
+   sessions saved in `$HOME` or parent directories into child repos.
+9. **Post-critique hardening:** fail-closed SHA-256 verification and atomic install in `install.sh`;
+   post-fork primary drift guard, `base_head` diffing for committed fork work, CLI alias support
+   (`--apply claude`) and ambiguity guard, symlink checks, and pipe-deadlock fix in `src/fork.rs`;
+   OpenCode storage path-traversal guard; API-validity fixes for Claude/Codex models, sanitized tool
+   call IDs, JSON-object tool inputs, merged tool-result turns, Pi parallel tool calls and unsigned
+   thinking removal, and short `agy -i` launch prompts; dynamic left-to-right `repair_tool_pairs`,
+   O(N) `enforce_budget` down to `--budget 0`, post-strip `fits`, and broad test-suite error clearing.
 
 ## Retracted
 
-Mid-run I reported that the full native session scored 0% because "the agent mistook its own plan
-for finished work". That was wrong. The resumed agents followed absolute paths in the history into
-the original agent's folder, so their work never reached the copy the hidden tests checked. With
-paths rewritten and originals read-only, the full session scores 20/20 (table above).
+An earlier mid-run note reported that the full native session scored 0% because "the agent mistook
+its own plan for finished work". That was wrong. The resumed agents followed absolute paths in the
+history into the original agent's folder, so their work never reached the copy the hidden tests
+checked. With paths rewritten and originals read-only, the full session scores 20/20 (table above).
 
 ## Limits and what wasn't measured
 
 - No real Anthropic or OpenAI API calls were made for Claude Code, Codex or OpenCode (no accounts on
   this machine). The fake model's rules were checked against those tools' own native requests.
-- The task-completion tasks are small (10 tasks, sessions of 10k–30k tokens), and Claude Sonnet 5.5 is
+- The task-completion tasks are small (10 tasks, sessions of 3.5k–8.8k tokens), and Claude Sonnet 5.5 is
   the only agent model. Larger tasks, where the full session wouldn't fit, weren't measured end to end.
 - Antigravity can be read but not natively resumed.
 - Peak memory is about 2.5× the session size.

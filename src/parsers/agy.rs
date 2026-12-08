@@ -32,6 +32,7 @@ enum AgyRecord {
         usage: Option<TurnUsage>,
         inferred_cwd: Option<String>,
     },
+    Ignore,
 }
 
 fn parse_line(line: &[u8]) -> Option<AgyRecord> {
@@ -169,21 +170,29 @@ fn parse_line(line: &[u8]) -> Option<AgyRecord> {
                         .to_string();
                     let args = c.get("args").cloned().unwrap_or(Value::Null);
                     if inferred_cwd.is_none() {
-                        inferred_cwd = args
-                            .get("Path")
-                            .or_else(|| args.get("Cwd"))
+                        if let Some(cwd_val) = args
+                            .get("Cwd")
                             .and_then(|v| v.as_str())
                             .map(|s| s.trim().trim_matches('"').trim_matches('\''))
                             .filter(|s| !s.is_empty())
-                            .and_then(|p| Path::new(p).parent())
-                            .map(|p| {
-                                if p.file_name().is_some_and(|n| n == ".agent-notes") {
-                                    p.parent().unwrap_or(p)
-                                } else {
-                                    p
-                                }
-                            })
-                            .map(|p| p.to_string_lossy().into_owned());
+                        {
+                            inferred_cwd = Some(cwd_val.to_string());
+                        } else {
+                            inferred_cwd = args
+                                .get("Path")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim().trim_matches('"').trim_matches('\''))
+                                .filter(|s| !s.is_empty())
+                                .and_then(|p| Path::new(p).parent())
+                                .map(|p| {
+                                    if p.file_name().is_some_and(|n| n == ".agent-notes") {
+                                        p.parent().unwrap_or(p)
+                                    } else {
+                                        p
+                                    }
+                                })
+                                .map(|p| p.to_string_lossy().into_owned());
+                        }
                     }
                     let id = c
                         .get("id")
@@ -269,7 +278,7 @@ fn parse_line(line: &[u8]) -> Option<AgyRecord> {
                 inferred_cwd: None,
             })
         }
-        _ => None,
+        _ => Some(AgyRecord::Ignore),
     }
 }
 
@@ -359,6 +368,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
                 }
                 for tr in &mut tool_results {
                     if tr.tool_call_id.is_empty()
+                        && tr.tool_name != "runtime_error"
                         && let Some((cid, cname, ckind)) = pending_calls.pop_front()
                     {
                         tr.tool_call_id = cid;
@@ -387,6 +397,7 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<JauntBundle> {
                     usage,
                 });
             }
+            AgyRecord::Ignore => {}
         }
     }
 
@@ -411,18 +422,32 @@ pub fn write(
         }
     };
 
-    if let Some(parent) = out_path.parent() {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
 
     // Also emit a clean companion handoff markdown file next to transcript so `agy -i` can bootstrap immediately
+    let handoff_name = if out_override.is_some() {
+        let stem = out_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "jaunt".to_string());
+        format!("{}.handoff.md", stem)
+    } else {
+        "jaunt-handoff.md".to_string()
+    };
     let handoff_path = out_path
         .parent()
+        .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
-        .join("jaunt-handoff.md");
+        .join(handoff_name);
     let handoff_text = crate::parsers::export::render_full_markdown(bundle);
-    let _ = fs::write(&handoff_path, &handoff_text);
+    fs::write(&handoff_path, &handoff_text)
+        .with_context(|| format!("failed to write '{}'", handoff_path.display()))?;
 
     let file = fs::File::create(&out_path)
         .with_context(|| format!("failed to create '{}'", out_path.display()))?;
@@ -543,9 +568,19 @@ pub fn write(
         // Antigravity keeps conversations as protobuf rows in SQLite (`conversations/<id>.db`) and
         // `agy --resume` only accepts ids from there, so jaunt cannot create a resumable native
         // conversation. The honest path: start a new agy conversation seeded with the handoff.
-        resume_command: format!("agy -i \"$(cat '{}')\"", handoff_str.replace('\'', "'\\''")),
+        // Pass a short prompt pointing at the handoff file so `--launch` never hits Linux's 128 KB argv limit.
+        resume_command: format!(
+            "agy -i \"$(cat {})\"",
+            crate::parsers::shell_quote(&handoff_str)
+        ),
         launch_binary: Some(bin.to_string()),
-        launch_args: vec!["-i".to_string(), handoff_text.clone()],
+        launch_args: vec![
+            "-i".to_string(),
+            format!(
+                "Read '{}' and continue the task from where it stopped.",
+                handoff_str
+            ),
+        ],
         binary_installed: is_binary_installed(bin),
     })
 }
@@ -571,38 +606,57 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
         if size_bytes == 0 {
             continue;
         }
-        let comps: Vec<String> = path
-            .components()
+        let conv_id = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(|rel| rel.components().next())
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        let conv_id = comps
-            .iter()
-            .position(|c| c == "brain")
-            .and_then(|idx| comps.get(idx + 1).cloned())
+            .filter(|s| !s.is_empty() && s != "transcript.jsonl" && s != "transcript_full.jsonl")
             .unwrap_or_else(|| {
-                path.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                let comps: Vec<String> = path
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                comps
+                    .iter()
+                    .rposition(|c| c == "brain")
+                    .and_then(|idx| comps.get(idx + 1).cloned())
+                    .unwrap_or_else(|| {
+                        path.file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    })
             });
         if !seen_conv.insert(conv_id.clone()) {
             continue;
         }
 
-        let head = read_head_bytes(&path, 8192);
+        let head = read_head_bytes(&path, 16_384);
         let head_str = String::from_utf8_lossy(&head);
-        let repo_str = repo_cwd.to_string_lossy();
         let mut cwd: Option<PathBuf> = None;
 
         for line in head_str.lines().take(8) {
             if let Ok(v) = serde_json::from_str::<Value>(line)
                 && let Some(c) = v.get("cwd").and_then(|s| s.as_str())
+                && !c.is_empty()
             {
                 cwd = Some(PathBuf::from(c));
                 break;
             }
         }
-        let matches_repo =
-            cwd_matches_repo(cwd.as_deref(), repo_cwd) || head_str.contains(repo_str.as_ref());
+        let repo_str = repo_cwd.to_string_lossy();
+        let boundary_match = if !repo_str.is_empty() {
+            head_str.match_indices(repo_str.as_ref()).any(|(pos, _)| {
+                let after = head_str[pos + repo_str.len()..].chars().next();
+                matches!(
+                    after,
+                    None | Some('/' | '"' | '\'' | '\\' | ' ' | '\n' | '\r' | '\t')
+                )
+            })
+        } else {
+            false
+        };
+        let matches_repo = cwd_matches_repo(cwd.as_deref(), repo_cwd) || boundary_match;
 
         out.push(DiscoveredSession {
             harness: Harness::Antigravity,

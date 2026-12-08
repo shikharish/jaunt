@@ -2,9 +2,10 @@
 
 Move a coding-agent session between Claude Code, Codex, Pi, OpenCode, and Antigravity.
 
-`jaunt` reads a saved session off disk, trims it to a token budget with fixed rules (no model calls,
-nothing leaves your machine), and writes a session the next tool can open. Use it when one tool hits
-a usage limit mid-task, or to race two tools on the same uncommitted changes.
+`jaunt` reads a saved session off disk, trims it to a token budget (default 12,000 tokens) with fixed
+rules—no model calls, nothing leaves your machine—and writes a new session the next tool can open.
+Existing sessions are never edited; `jaunt` only writes new files to the target tool's session folder
+and adds `.jaunt/` to `.git/info/exclude`.
 
 ## Install
 
@@ -30,11 +31,12 @@ Run inside your repo:
 jaunt doctor                            # check tools and session folders
 jaunt to codex                          # move this repo's newest session to Codex
 jaunt to claude --budget 8000 --launch  # trim to ~8k tokens and open Claude Code
-jaunt to markdown -o - | pbcopy         # copy a markdown handoff to the clipboard
+jaunt to markdown -o - | pbcopy         # copy a markdown handoff (xclip/wl-copy on Linux)
 ```
 
-Race two tools on uncommitted edits (copies staged, unstaged, binary, and untracked files into two
-git worktrees without `git stash`):
+Set up two dirty git worktrees and native sessions so you can race two tools on the same uncommitted
+changes (staged, unstaged, binary, and untracked files copied without `git stash`; `fork` sets up the
+worktrees for you to run agents in):
 
 ```bash
 jaunt fork codex pi
@@ -52,15 +54,15 @@ Also: `jaunt list` (`--all` for all repos; pass any path or ID prefix to `--from
 | Codex | yes | yes | `codex resume <id>` |
 | OpenCode | yes (`opencode export`) | yes (`opencode import`) | `opencode import <file> && opencode -s <id>` |
 | Pi | yes | yes | `pi --session <file>` |
-| Antigravity (`agy`) | yes | handoff file only | `agy -i "$(cat jaunt-handoff.md)"` |
+| Antigravity (`agy`) | yes | handoff file only | `agy -i "Read <handoff> and continue..."` |
 
 ## Benchmarks & limits
 
 Full numbers and scripts: [`benchmarks/REPORT.md`](benchmarks/REPORT.md).
 
 - **372/372** real sessions opened across 4 tools with 0 API-rule errors; **0 crashes** in 60,000 fuzzed inputs.
-- **6–9× fewer tokens** than full-copy converters on long sessions (25k vs 159–225k), keeping 8/8 facts in 0.01–0.03 s.
-- **Within noise of an Opus summary** (81% vs 85% coding Q&A, 20/20 on 10 small tasks) at ~10 ms and $0 — useful when a tool already hit its limit.
+- **6–9× fewer tokens** than full-copy converters on long sessions (25k vs 159–225k, including CLI prompt overhead), keeping 8/8 facts in 0.01–0.03 s (`ctxmv` used 13k on Codex→Claude, 7/8 on Claude→Codex).
+- **Near an Opus summary and raw tail** on continuation Q&A (81% coding / 71% research vs 85% / 73% Opus summary at 14–21 s and 81% / 69% newest-tail; 20/20 on 10 small tasks) at ~7–8 ms and $0.
 - **Limits:** no native resume for Antigravity (private SQLite DB); no LLM inference beyond the log and live `git diff` (use `--no-git` for old sessions); OpenCode needs the `opencode` CLI; tested against a strict local mock server, not paid APIs.
 
 ## License

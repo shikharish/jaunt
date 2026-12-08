@@ -452,16 +452,35 @@ fn missing_target_harness_does_not_fail_emit() {
     let raw = generate_synthetic_session(Harness::ClaudeCode, Path::new("/tmp/missing-bin"));
     let parsed = parse_session_bytes(Harness::ClaudeCode, &raw, None).unwrap();
     let compacted = compact_bundle(&parsed, &CompactOptions::default());
+
+    // Native store emit returns a valid `codex resume <id>` command
+    let roots = HarnessRoots {
+        codex_sessions_dir: Some(tmp.path().join("codex-sessions")),
+        ..Default::default()
+    };
+    let native_res = emit_session(
+        &compacted,
+        ExportTarget::Harness(Harness::Codex),
+        None,
+        &roots,
+    )
+    .unwrap();
+    assert!(native_res.output_path.exists());
+    assert!(native_res.resume_command.starts_with("codex resume "));
+    assert_eq!(native_res.launch_binary.as_deref(), Some("codex"));
+
+    // Custom --out path omits the broken `codex resume` command (not in native store)
     let out = tmp.path().join("codex.jsonl");
-    let res = emit_session(
+    let custom_res = emit_session(
         &compacted,
         ExportTarget::Harness(Harness::Codex),
         Some(&out),
-        &HarnessRoots::default(),
+        &roots,
     )
     .unwrap();
-    assert!(res.output_path.exists());
-    assert!(res.resume_command.starts_with("codex resume "));
+    assert!(custom_res.output_path.exists());
+    assert!(!custom_res.resume_command.starts_with("codex resume "));
+    assert!(custom_res.launch_binary.is_none());
 }
 
 #[test]
@@ -601,5 +620,607 @@ fn huge_50mb_transcript_compacts_cleanly_without_oom() {
             .files_edited
             .iter()
             .any(|f| f.path.contains("src/router.rs"))
+    );
+}
+
+#[test]
+fn compactor_hardening_tiny_budgets_dangling_calls_and_heuristics() {
+    use jaunt::compact::{extract_error_block, render_handoff_markdown};
+    use jaunt::ir::{JauntBundle, Role, ToolCall, ToolKind, ToolResult, Turn};
+    use serde_json::json;
+
+    // 1. Strict tiny-budget compliance: budget 0, 10, 100 never exceed budget or spin
+    let tmp = TempDir::new().unwrap();
+    let raw = generate_synthetic_session(Harness::ClaudeCode, tmp.path());
+    let parsed = parse_session_bytes(Harness::ClaudeCode, &raw, None).unwrap();
+    for budget in [0usize, 10, 100] {
+        let compacted = compact_bundle(
+            &parsed,
+            &CompactOptions {
+                budget_tokens: budget,
+                attach_git_diff: false,
+                ..Default::default()
+            },
+        );
+        assert!(
+            compacted.stats.total <= budget,
+            "budget {budget} exceeded: got {} tokens",
+            compacted.stats.total
+        );
+    }
+
+    // 2. Post-strip fits mode: large system prompt + thinking, small real conversation
+    let mut fit_bundle = JauntBundle::new(
+        Harness::ClaudeCode,
+        "fit-test".into(),
+        tmp.path().to_path_buf(),
+    );
+    fit_bundle.turns.push(Turn {
+        index: 0,
+        role: Role::System,
+        timestamp: None,
+        text: "system rule ".repeat(5000),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    fit_bundle.turns.push(Turn {
+        index: 1,
+        role: Role::User,
+        timestamp: None,
+        text: "Implement retry backoff in src/http.rs".into(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    fit_bundle.turns.push(Turn {
+        index: 2,
+        role: Role::Assistant,
+        timestamp: None,
+        text: "Done! Added exponential backoff.".into(),
+        thinking: Some("long hidden thought ".repeat(4000)),
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    fit_bundle.recompute_stats();
+    let fit_out = compact_bundle(
+        &fit_bundle,
+        &CompactOptions {
+            budget_tokens: 4_000,
+            attach_git_diff: false,
+            ..Default::default()
+        },
+    );
+    assert!(
+        fit_out.turns[0].text.contains("fits the token budget"),
+        "expected slim fit-mode header after stripping system+thinking, got:\n{}",
+        fit_out.turns[0].text
+    );
+
+    // 3. Multiple dangling tool calls + empty-id tool result repaired with 0 dangling non-last calls
+    let mut broken = JauntBundle::new(
+        Harness::Codex,
+        "repair-test".into(),
+        tmp.path().to_path_buf(),
+    );
+    broken.turns.push(Turn {
+        index: 0,
+        role: Role::User,
+        timestamp: None,
+        text: "Refactor src/lib.rs without breaking tests".into(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    for i in 1..=4 {
+        broken.turns.push(Turn {
+            index: i,
+            role: Role::Assistant,
+            timestamp: None,
+            text: format!("Step {i}"),
+            thinking: None,
+            tool_calls: vec![ToolCall {
+                id: format!("dangling_{i}"),
+                name: "Bash".into(),
+                kind: ToolKind::Shell,
+                arguments: json!({"command": format!("echo step {i}")}),
+                raw_tokens: 0,
+            }],
+            tool_results: vec![],
+            usage: None,
+        });
+    }
+    // Empty-ID tool result on a Role::Tool turn
+    broken.turns.push(Turn {
+        index: 5,
+        role: Role::Tool,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![ToolResult {
+            tool_call_id: String::new(),
+            tool_name: "Bash".into(),
+            kind: ToolKind::Shell,
+            content: "orphan tool output".into(),
+            is_error: false,
+            exit_code: Some(0),
+            duration_ms: None,
+            folded: false,
+            original_tokens: 0,
+        }],
+        usage: None,
+    });
+    broken.turns.push(Turn {
+        index: 6,
+        role: Role::User,
+        timestamp: None,
+        text: "Great. Now part 3.".into(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    broken.recompute_stats();
+    let repaired = compact_bundle(
+        &broken,
+        &CompactOptions {
+            budget_tokens: 8_000,
+            attach_git_diff: false,
+            ..Default::default()
+        },
+    );
+    // Goal should NOT be overwritten by short nudge "Great. Now part 3."
+    assert_eq!(
+        repaired.state.current_goal,
+        "Refactor src/lib.rs without breaking tests"
+    );
+    // Every non-last tool call must have a matching result, and 0 empty-ID tool_results remain
+    let answered: std::collections::HashSet<&str> = repaired
+        .turns
+        .iter()
+        .flat_map(|t| t.tool_results.iter().map(|r| r.tool_call_id.as_str()))
+        .collect();
+    assert!(!answered.contains(""), "empty tool_call_id leaked");
+    let last_idx = repaired.turns.len().saturating_sub(1);
+    for (idx, t) in repaired.turns.iter().enumerate() {
+        if idx < last_idx {
+            for tc in &t.tool_calls {
+                assert!(
+                    answered.contains(tc.id.as_str()),
+                    "dangling call {} at non-last turn {idx}",
+                    tc.id
+                );
+            }
+        }
+    }
+
+    // 4. Error resolution across broad test suite + build noise stripping + decision boundary + finish tool
+    let mut heur = JauntBundle::new(Harness::Pi, "heur-test".into(), tmp.path().to_path_buf());
+    heur.turns.push(Turn {
+        index: 0,
+        role: Role::User,
+        timestamp: None,
+        text: "Fix src/auth.rs; whenever we run tests check tokens; Never store raw keys.".into(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    // Failing filtered cargo test with pipe
+    heur.turns.push(Turn {
+        index: 1,
+        role: Role::Assistant,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![ToolCall {
+            id: "c1".into(),
+            name: "Bash".into(),
+            kind: ToolKind::Shell,
+            arguments: json!({"command": "RUST_BACKTRACE=1 cargo test --test auth 2>&1 | tail -n 20"}),
+            raw_tokens: 0,
+        }],
+        tool_results: vec![],
+        usage: None,
+    });
+    heur.turns.push(Turn {
+        index: 2,
+        role: Role::Tool,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![ToolResult {
+            tool_call_id: "c1".into(),
+            tool_name: "Bash".into(),
+            kind: ToolKind::Shell,
+            content: "Compiling foo v0.1.0\nerror[E0308]: mismatched types\n".into(),
+            is_error: true,
+            exit_code: Some(101),
+            duration_ms: None,
+            folded: false,
+            original_tokens: 0,
+        }],
+        usage: None,
+    });
+    // Passing broad cargo test should resolve the earlier filtered cargo test error
+    heur.turns.push(Turn {
+        index: 3,
+        role: Role::Assistant,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![ToolCall {
+            id: "c2".into(),
+            name: "Bash".into(),
+            kind: ToolKind::Shell,
+            arguments: json!({"command": "cargo test"}),
+            raw_tokens: 0,
+        }],
+        tool_results: vec![],
+        usage: None,
+    });
+    heur.turns.push(Turn {
+        index: 4,
+        role: Role::Tool,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![ToolResult {
+            tool_call_id: "c2".into(),
+            tool_name: "Bash".into(),
+            kind: ToolKind::Shell,
+            content: "test result: ok. 12 passed; 0 failed".into(),
+            is_error: false,
+            exit_code: Some(0),
+            duration_ms: None,
+            folded: false,
+            original_tokens: 0,
+        }],
+        usage: None,
+    });
+    // Completion tool at end should NOT emit "ended in the middle" boilerplate
+    heur.turns.push(Turn {
+        index: 5,
+        role: Role::Assistant,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![ToolCall {
+            id: "c3".into(),
+            name: "finish".into(),
+            kind: ToolKind::Other,
+            arguments: json!({"summary": "Auth fixed and all tests pass"}),
+            raw_tokens: 0,
+        }],
+        tool_results: vec![],
+        usage: None,
+    });
+    heur.turns.push(Turn {
+        index: 6,
+        role: Role::Tool,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![ToolResult {
+            tool_call_id: "c3".into(),
+            tool_name: "finish".into(),
+            kind: ToolKind::Other,
+            content: "Task complete".into(),
+            is_error: false,
+            exit_code: Some(0),
+            duration_ms: None,
+            folded: false,
+            original_tokens: 0,
+        }],
+        usage: None,
+    });
+    let st = extract_state(&heur, false, 4096);
+    assert!(
+        st.failing_commands.is_empty(),
+        "broad `cargo test` should clear earlier `cargo test --test auth` failure: {:?}",
+        st.failing_commands
+    );
+    let md = render_handoff_markdown(&heur, &st);
+    assert!(
+        !md.contains("ended in the middle"),
+        "completion tool `finish` should not emit mid-work boilerplate"
+    );
+
+    // Decision word-boundary check: "whenever " must NOT trigger "never "
+    let mut dec_bundle = JauntBundle::new(Harness::Pi, "dec".into(), tmp.path().to_path_buf());
+    dec_bundle.turns.push(Turn {
+        index: 0,
+        role: Role::Assistant,
+        timestamp: None,
+        text: "This runs whenever a new connection arrives.\nNever mutate global state in place."
+            .into(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    let dec_st = extract_state(&dec_bundle, false, 4096);
+    assert_eq!(dec_st.decisions.len(), 1, "{:?}", dec_st.decisions);
+    assert!(dec_st.decisions[0].text.contains("Never mutate"));
+
+    // extract_error_block strips `Compiling ` even on short output & preserves overlong single line
+    let short_rust = "   Compiling a v0.1.0\n   Compiling b v0.1.0\nerror[E0308]: bad type\n";
+    let cleaned = extract_error_block(short_rust, 2400);
+    assert!(!cleaned.contains("Compiling a"));
+    assert!(cleaned.contains("error[E0308]"));
+    let giant_line = format!("error: {}", "x".repeat(4000));
+    let capped = extract_error_block(&giant_line, 500);
+    assert!(capped.starts_with("error: xxx"), "got: {capped}");
+}
+
+#[test]
+fn emitters_enforce_api_validity_security_and_repo_matching() {
+    use jaunt::ir::{JauntBundle, Role, ToolCall, ToolKind, ToolResult, Turn};
+    use jaunt::parsers::cwd_matches_repo;
+    use serde_json::{Value, json};
+
+    let tmp = TempDir::new().unwrap();
+    let roots = HarnessRoots {
+        claude_projects_dir: Some(tmp.path().join("claude")),
+        codex_sessions_dir: Some(tmp.path().join("codex")),
+        pi_sessions_dir: Some(tmp.path().join("pi")),
+        opencode_storage_dir: Some(tmp.path().join("opencode")),
+        agy_brain_dir: Some(tmp.path().join("agy")),
+    };
+
+    // Build a tricky bundle with foreign model, invalid call IDs, non-object args,
+    // unsigned thinking, and parallel tool calls split across consecutive Role::Tool turns.
+    let mut b = JauntBundle::new(Harness::Codex, "api-test".into(), tmp.path().to_path_buf());
+    b.model = Some("gpt-5.4-codex".into());
+    b.turns.push(Turn {
+        index: 0,
+        role: Role::User,
+        timestamp: None,
+        text: "Inspect two files".into(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![],
+        usage: None,
+    });
+    b.turns.push(Turn {
+        index: 1,
+        role: Role::Assistant,
+        timestamp: None,
+        text: "Reading both.".into(),
+        thinking: Some("unsigned secret thought".into()),
+        tool_calls: vec![
+            ToolCall {
+                id: "call.bad/1:a".into(),
+                name: "Read".into(),
+                kind: ToolKind::ReadFile,
+                arguments: json!("raw-string-not-object"),
+                raw_tokens: 0,
+            },
+            ToolCall {
+                id: "call.bad/2:b".into(),
+                name: "Read".into(),
+                kind: ToolKind::ReadFile,
+                arguments: json!({"file_path": "b.rs"}),
+                raw_tokens: 0,
+            },
+        ],
+        tool_results: vec![],
+        usage: None,
+    });
+    b.turns.push(Turn {
+        index: 2,
+        role: Role::Tool,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![ToolResult {
+            tool_call_id: "call.bad/1:a".into(),
+            tool_name: "Read".into(),
+            kind: ToolKind::ReadFile,
+            content: "contents a".into(),
+            is_error: false,
+            exit_code: None,
+            duration_ms: None,
+            folded: false,
+            original_tokens: 0,
+        }],
+        usage: None,
+    });
+    b.turns.push(Turn {
+        index: 3,
+        role: Role::Tool,
+        timestamp: None,
+        text: String::new(),
+        thinking: None,
+        tool_calls: vec![],
+        tool_results: vec![ToolResult {
+            tool_call_id: "call.bad/2:b".into(),
+            tool_name: "Read".into(),
+            kind: ToolKind::ReadFile,
+            content: "contents b".into(),
+            is_error: false,
+            exit_code: None,
+            duration_ms: None,
+            folded: false,
+            original_tokens: 0,
+        }],
+        usage: None,
+    });
+
+    // 1. Claude Code emitter: vendor-safe model, sanitized call IDs, object inputs, merged Role::Tool
+    let cc_out = tmp.path().join("cc.jsonl");
+    emit_session(
+        &b,
+        ExportTarget::Harness(Harness::ClaudeCode),
+        Some(&cc_out),
+        &roots,
+    )
+    .unwrap();
+    let cc_lines: Vec<Value> = fs::read_to_string(&cc_out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let mut use_ids = Vec::new();
+    let mut res_ids = Vec::new();
+    let mut user_tool_result_msgs = 0usize;
+    for rec in &cc_lines {
+        if let Some(m) = rec["message"]["model"].as_str() {
+            assert!(
+                m.starts_with("claude-"),
+                "foreign model leaked to Claude: {m}"
+            );
+        }
+        if let Some(arr) = rec["message"]["content"].as_array() {
+            let has_tr = arr.iter().any(|p| p["type"] == "tool_result");
+            if has_tr {
+                user_tool_result_msgs += 1;
+            }
+            for p in arr {
+                if p["type"] == "tool_use" {
+                    let id = p["id"].as_str().unwrap();
+                    assert!(
+                        id.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+                        "unsanitized Claude tool_use id: {id}"
+                    );
+                    assert!(
+                        p["input"].is_object(),
+                        "Claude tool_use input must be object"
+                    );
+                    use_ids.push(id.to_string());
+                } else if p["type"] == "tool_result" {
+                    res_ids.push(p["tool_use_id"].as_str().unwrap().to_string());
+                }
+            }
+        }
+    }
+    assert_eq!(use_ids.len(), 2);
+    assert_eq!(
+        use_ids, res_ids,
+        "sanitized IDs must match between call & result"
+    );
+    assert_eq!(
+        user_tool_result_msgs, 1,
+        "consecutive Role::Tool turns must merge into one Claude user message"
+    );
+
+    // 2. Codex emitter drops foreign Claude model
+    let mut b_claude = b.clone();
+    b_claude.source_harness = Harness::ClaudeCode;
+    b_claude.model = Some("claude-opus-4-6".into());
+    let cx_out = tmp.path().join("cx.jsonl");
+    emit_session(
+        &b_claude,
+        ExportTarget::Harness(Harness::Codex),
+        Some(&cx_out),
+        &roots,
+    )
+    .unwrap();
+    let cx_text = fs::read_to_string(&cx_out).unwrap();
+    assert!(
+        !cx_text.contains("claude-opus-4-6"),
+        "foreign Claude model leaked to Codex"
+    );
+
+    // 3. Pi emitter: 0 unsigned thinking blocks & parallel tool calls both emitted
+    let pi_out = tmp.path().join("pi.jsonl");
+    emit_session(
+        &b,
+        ExportTarget::Harness(Harness::Pi),
+        Some(&pi_out),
+        &roots,
+    )
+    .unwrap();
+    let pi_text = fs::read_to_string(&pi_out).unwrap();
+    assert!(
+        !pi_text.contains("\"type\":\"thinking\""),
+        "Pi must not emit unsigned thinking"
+    );
+    assert!(pi_text.contains("call.bad/1:a") && pi_text.contains("call.bad/2:b"));
+    assert!(pi_text.contains("contents a") && pi_text.contains("contents b"));
+
+    // 4. Antigravity emitter: unique handoff path per --out and short launch prompt (no E2BIG)
+    let agy_a = tmp.path().join("first.jsonl");
+    let agy_b = tmp.path().join("second.jsonl");
+    let res_a = emit_session(
+        &b,
+        ExportTarget::Harness(Harness::Antigravity),
+        Some(&agy_a),
+        &roots,
+    )
+    .unwrap();
+    let _res_b = emit_session(
+        &b,
+        ExportTarget::Harness(Harness::Antigravity),
+        Some(&agy_b),
+        &roots,
+    )
+    .unwrap();
+    assert!(tmp.path().join("first.handoff.md").exists());
+    assert!(tmp.path().join("second.handoff.md").exists());
+    assert!(
+        res_a.launch_args.iter().all(|arg| arg.len() < 1024),
+        "agy launch_args must stay short to avoid E2BIG"
+    );
+
+    // 5. OpenCode storage parser blocks `../` path traversal into sibling directories
+    let oc_root = tmp.path().join("oc-trav");
+    let ses_dir = oc_root.join("session/proj");
+    let decoy_dir = tmp.path().join("secret-outside");
+    fs::create_dir_all(&ses_dir).unwrap();
+    fs::create_dir_all(&decoy_dir).unwrap();
+    fs::write(
+        decoy_dir.join("m1.json"),
+        serde_json::to_string(&json!({
+            "id": "m1",
+            "role": "user",
+            "text": "TOP_SECRET_LEAK"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let bad_ses = ses_dir.join("evil.json");
+    fs::write(
+        &bad_ses,
+        serde_json::to_string(&json!({
+            "id": "../../secret-outside",
+            "directory": tmp.path().to_string_lossy()
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let evil_parsed = parse_session_file(&bad_ses, Some(Harness::OpenCode)).unwrap();
+    assert!(
+        evil_parsed.turns.is_empty(),
+        "OpenCode parser must NOT traverse ../ to read sibling directories"
+    );
+    assert!(evil_parsed.parse_warnings >= 1);
+
+    // 6. cwd_matches_repo rejects arbitrary ancestor dirs (e.g. $HOME) while allowing child/git root
+    let parent = tmp.path().join("home");
+    let child = parent.join("repo-a");
+    let nested = child.join("crates/core");
+    fs::create_dir_all(&nested).unwrap();
+    assert!(
+        !cwd_matches_repo(Some(&parent), &child),
+        "ancestor folder must NOT match child repo"
+    );
+    assert!(
+        !cwd_matches_repo(Some(Path::new("")), &child),
+        "empty cwd must NOT match repo"
+    );
+    assert!(
+        cwd_matches_repo(Some(&nested), &child),
+        "subdir inside repo must match repo"
     );
 }

@@ -99,7 +99,7 @@ pub fn extract_state(
         .map(|f| failure_key(&f.command, &f.error_output))
         .collect();
 
-    for turn in &bundle.turns {
+    for (position, turn) in bundle.turns.iter().enumerate() {
         // 1. User goals
         if turn.role == Role::User
             && !turn.text.trim().is_empty()
@@ -201,22 +201,25 @@ pub fn extract_state(
                 || detected_exit.is_some_and(|c| c != 0)
                 || (call_kind == ToolKind::Shell && has_hard_error_signature(&tr.content));
 
-            // A later successful run of the same command resolves its earlier failures:
-            // stale errors would otherwise crowd the handoff and mislead the next agent.
+            // A later successful run of the same command (or a broad passing run of the same
+            // test/build suite) resolves its earlier failures so stale errors don't crowd the
+            // handoff and mislead the next agent.
             if !failed && call_kind == ToolKind::Shell && !cmd_hint.is_empty() {
-                let key = command_key(&cmd_hint);
-                let position = bundle
-                    .turns
-                    .iter()
-                    .position(|t| std::ptr::eq(t, turn))
-                    .unwrap_or(0);
                 let may_resolve_seeded = position >= newer_than_header_from;
+                let mut resolved_keys: HashSet<String> = HashSet::new();
                 state.failing_commands.retain(|f| {
                     let k = command_key(&f.command);
-                    k != key || (seeded_failure_keys.contains(&k) && !may_resolve_seeded)
+                    let matches = command_resolves(&cmd_hint, &f.command);
+                    let keep =
+                        !matches || (seeded_failure_keys.contains(&k) && !may_resolve_seeded);
+                    if !keep {
+                        resolved_keys.insert(failure_key(&f.command, &f.error_output));
+                    }
+                    keep
                 });
-                let prefix = format!("{}::", command_key(&cmd_hint));
-                seen_failures.retain(|k| !k.starts_with(&prefix));
+                if !resolved_keys.is_empty() {
+                    seen_failures.retain(|k| !resolved_keys.contains(k));
+                }
             }
 
             if failed {
@@ -327,9 +330,40 @@ pub fn compact_bundle(raw: &JauntBundle, opts: &CompactOptions) -> JauntBundle {
         raw.turns.iter().map(Turn::estimated_tokens).sum()
     };
     let original_turns = raw.turns.len();
-    // A session that already fits the budget is passed through: nothing is folded or shortened and
-    // the header is slim, because a full summary would only repeat what the transcript says.
-    let fits = original_tokens + 400 <= opts.budget_tokens;
+    // In fit mode only the newest earlier handoff is kept (it already carries the older ones' state).
+    let last_handoff_idx = raw
+        .turns
+        .iter()
+        .rposition(|t| is_jaunt_handoff_text(&t.text));
+    // Measure tokens after dropping bulky system prompts and hidden thinking so sessions whose
+    // real conversation already fits the budget pass through cleanly without needless folding.
+    let post_strip_tokens: usize = raw
+        .turns
+        .iter()
+        .enumerate()
+        .map(|(idx, t)| {
+            if opts.drop_system_prompts && t.role == Role::System {
+                return 0;
+            }
+            if is_jaunt_handoff_text(&t.text) && Some(idx) != last_handoff_idx {
+                return 0;
+            }
+            let mut tok = t.estimated_tokens();
+            if opts.strip_thinking
+                && let Some(ref th) = t.thinking
+                && !th.is_empty()
+            {
+                let keep_tail_th = idx + 2 >= original_turns && estimate_tokens(th) <= 120;
+                if !keep_tail_th {
+                    tok = tok.saturating_sub(estimate_tokens(th));
+                }
+            }
+            tok
+        })
+        .sum();
+    // A session whose post-strip turns already fit the budget is passed through: nothing is folded
+    // or shortened and the header is slim, because a full summary would only repeat the transcript.
+    let fits = post_strip_tokens + 400 <= opts.budget_tokens;
 
     // Scale git diff byte cap to never exceed ~35% of the requested token budget
     let budget_diff_bytes = (opts.budget_tokens.saturating_mul(4) * 35 / 100).max(1024);
@@ -356,11 +390,6 @@ pub fn compact_bundle(raw: &JauntBundle, opts: &CompactOptions) -> JauntBundle {
     const RECENT_RESULT_MAX_CHARS: usize = 1600;
     let total_results: usize = raw.turns.iter().map(|t| t.tool_results.len()).sum();
     let mut result_seq = 0usize;
-    // In fit mode only the newest earlier handoff is kept (it already carries the older ones' state).
-    let last_handoff_idx = raw
-        .turns
-        .iter()
-        .rposition(|t| is_jaunt_handoff_text(&t.text));
 
     for (idx, turn) in raw.turns.iter().enumerate() {
         if opts.drop_system_prompts && turn.role == Role::System {
@@ -392,7 +421,11 @@ pub fn compact_bundle(raw: &JauntBundle, opts: &CompactOptions) -> JauntBundle {
             _ => None,
         };
 
-        // Compact overly bulky EditFile / Write tool-call arguments without stringifying small args
+        // Compact overly bulky EditFile / Write tool-call arguments without stringifying small args.
+        // Keep the final 2 turns' tool calls unfolded (within a safe ceiling) so final edits or
+        // completion tool payloads are never truncated away.
+        let is_final_pair = idx + 2 >= total_turns;
+        let final_arg_cap = (opts.budget_tokens / 3).max(600);
         let mut tool_calls = Vec::with_capacity(turn.tool_calls.len());
         for tc in &turn.tool_calls {
             let arg_toks = if tc.raw_tokens > 0 {
@@ -400,7 +433,8 @@ pub fn compact_bundle(raw: &JauntBundle, opts: &CompactOptions) -> JauntBundle {
             } else {
                 estimate_json_tokens(&tc.arguments)
             };
-            if arg_toks > 180 && !fits {
+            let keep_final_unfolded = is_final_pair && arg_toks <= final_arg_cap;
+            if arg_toks > 180 && !fits && !keep_final_unfolded {
                 tool_calls.push(ToolCall {
                     id: tc.id.clone(),
                     name: tc.name.clone(),
@@ -523,37 +557,49 @@ pub fn compact_bundle(raw: &JauntBundle, opts: &CompactOptions) -> JauntBundle {
             snap.diff_hunks =
                 crate::git_state::truncate_diff_cleanly(&snap.diff_hunks, max_diff_chars);
         }
-        if !fits {
-            handoff_md = render_handoff_markdown(raw, &state);
-            handoff_tokens = estimate_tokens(&handoff_md);
-        }
+        handoff_md = if fits {
+            render_slim_header(raw, &state)
+        } else {
+            render_handoff_markdown(raw, &state)
+        };
+        handoff_tokens = estimate_tokens(&handoff_md);
     }
 
     // Step 3c: If an extreme multi-hour session (e.g. 1,400 turns, 60 modified files, 10 huge errors)
     // still exceeds budget, progressively trim oldest errors/edits/decisions while preserving the LATEST!
     if handoff_tokens > opts.budget_tokens {
-        if state.failing_commands.len() > 4 {
-            let keep_from = state.failing_commands.len() - 4;
-            state.failing_commands = state.failing_commands.split_off(keep_from);
-        }
-        for fc in &mut state.failing_commands {
-            if fc.error_output.len() > 1200 {
-                fc.error_output = extract_error_block(&fc.error_output, 1200);
+        if fits {
+            if let Some(ref mut snap) = state.git_snapshot {
+                let max_diff_chars = (opts.budget_tokens / 3).saturating_mul(3).max(200);
+                snap.diff_hunks =
+                    crate::git_state::truncate_diff_cleanly(&snap.diff_hunks, max_diff_chars);
             }
+            handoff_md = render_slim_header(raw, &state);
+            handoff_tokens = estimate_tokens(&handoff_md);
+        } else {
+            if state.failing_commands.len() > 4 {
+                let keep_from = state.failing_commands.len() - 4;
+                state.failing_commands = state.failing_commands.split_off(keep_from);
+            }
+            for fc in &mut state.failing_commands {
+                if fc.error_output.len() > 1200 {
+                    fc.error_output = extract_error_block(&fc.error_output, 1200);
+                }
+            }
+            if state.files_edited.len() > 30 {
+                state
+                    .files_edited
+                    .sort_by_key(|a| std::cmp::Reverse(a.last_turn));
+                state.files_edited.truncate(30);
+                state.files_edited.sort_by(|a, b| a.path.cmp(&b.path));
+            }
+            if state.decisions.len() > 12 {
+                let keep_from = state.decisions.len() - 12;
+                state.decisions = state.decisions.split_off(keep_from);
+            }
+            handoff_md = render_handoff_markdown(raw, &state);
+            handoff_tokens = estimate_tokens(&handoff_md);
         }
-        if state.files_edited.len() > 30 {
-            state
-                .files_edited
-                .sort_by_key(|a| std::cmp::Reverse(a.last_turn));
-            state.files_edited.truncate(30);
-            state.files_edited.sort_by(|a, b| a.path.cmp(&b.path));
-        }
-        if state.decisions.len() > 12 {
-            let keep_from = state.decisions.len() - 12;
-            state.decisions = state.decisions.split_off(keep_from);
-        }
-        handoff_md = render_handoff_markdown(raw, &state);
-        handoff_tokens = estimate_tokens(&handoff_md);
     }
 
     // Step 3d: Final strict ceiling guarantee — never exceed `opts.budget_tokens`
@@ -704,7 +750,10 @@ fn render_where_it_stopped(bundle: &JauntBundle, md: &mut String) {
             .find(|r| r.tool_call_id == call.id);
         let outcome = match result {
             Some(r) => {
-                let failed = r.is_error || r.exit_code.is_some_and(|c| c != 0);
+                let detected_exit = r.exit_code.or_else(|| detect_exit_code(&r.content));
+                let failed = r.is_error
+                    || detected_exit.is_some_and(|c| c != 0)
+                    || (call.kind == ToolKind::Shell && has_hard_error_signature(&r.content));
                 let last_line = r
                     .content
                     .lines()
@@ -736,12 +785,28 @@ fn render_where_it_stopped(bundle: &JauntBundle, md: &mut String) {
             one_line_clip(&a.text, 500)
         ));
     }
+    let ended_on_completion = last_call.is_some_and(|(_, c)| is_completion_tool(&c.name));
     let ends_on_tool = turns
         .last()
         .is_some_and(|t| !t.tool_results.is_empty() || !t.tool_calls.is_empty());
-    if ends_on_tool {
+    if ends_on_tool && !ended_on_completion {
         md.push_str("- The session ended in the middle of the agent's work on the latest user message: check the last tool result, then continue that request.\n");
     }
+}
+
+fn is_completion_tool(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let short = lower.rsplit(':').next().unwrap_or(&lower);
+    matches!(
+        short,
+        "finish"
+            | "complete"
+            | "done"
+            | "submit"
+            | "attempt_completion"
+            | "task_complete"
+            | "final_answer"
+    )
 }
 
 /// Render the canonical structured `[JAUNT HANDOFF]` Markdown briefing.
@@ -942,8 +1007,36 @@ fn expand_with_spare_budget(selected: &mut [Turn], raw: &JauntBundle, budget: us
                 used += delta;
             }
         }
+        for (ci, tc) in t.tool_calls.iter_mut().enumerate() {
+            let orig = if !tc.id.is_empty() {
+                rt.tool_calls.iter().find(|o| o.id == tc.id)
+            } else {
+                rt.tool_calls.get(ci).filter(|o| o.name == tc.name)
+            };
+            let Some(orig) = orig else {
+                continue;
+            };
+            let cur_tok = estimate_json_tokens(&tc.arguments);
+            let orig_tok = if orig.raw_tokens > 0 {
+                orig.raw_tokens
+            } else {
+                estimate_json_tokens(&orig.arguments)
+            };
+            if orig_tok > cur_tok && orig_tok <= 1200 {
+                let delta = orig_tok - cur_tok;
+                if used + delta <= budget {
+                    tc.arguments = orig.arguments.clone();
+                    tc.raw_tokens = orig_tok;
+                    used += delta;
+                }
+            }
+        }
         for tr in t.tool_results.iter_mut() {
-            if !tr.folded || tr.is_error || tr.exit_code.is_some_and(|c| c != 0) {
+            if !tr.folded
+                || tr.kind == ToolKind::ReadFile
+                || tr.is_error
+                || tr.exit_code.is_some_and(|c| c != 0)
+            {
                 continue;
             }
             let Some(orig) = rt
@@ -977,25 +1070,39 @@ fn expand_with_spare_budget(selected: &mut [Turn], raw: &JauntBundle, budget: us
 /// so: results whose call is missing are dropped, and calls whose result is missing get a short
 /// placeholder result (unless they are in the final turn, where the session simply stopped).
 fn repair_tool_pairs(turns: &mut Vec<Turn>) {
-    let calls: HashSet<String> = turns
-        .iter()
-        .flat_map(|t| t.tool_calls.iter().map(|c| c.id.clone()))
-        .filter(|id| !id.is_empty())
-        .collect();
+    // Walk left-to-right so a tool_result is only valid if its tool_call appeared at or before
+    // this turn (real APIs reject a tool_result before its tool_use, and front-to-back budget
+    // trimming relies on results never preceding their call).
+    let mut seen_calls: HashSet<String> = HashSet::new();
     let mut answered: HashSet<String> = HashSet::new();
     for t in turns.iter_mut() {
-        t.tool_results
-            .retain(|r| r.tool_call_id.is_empty() || calls.contains(&r.tool_call_id));
-        for r in &t.tool_results {
-            answered.insert(r.tool_call_id.clone());
+        for c in &t.tool_calls {
+            if !c.id.is_empty() {
+                seen_calls.insert(c.id.clone());
+            }
+        }
+        let mut kept_results = Vec::with_capacity(t.tool_results.len());
+        for r in t.tool_results.drain(..) {
+            if r.tool_call_id.is_empty() {
+                if !r.content.trim().is_empty() {
+                    if !t.text.is_empty() {
+                        t.text.push('\n');
+                    }
+                    t.text
+                        .push_str(&format!("[tool output ({})]: {}", r.tool_name, r.content));
+                }
+            } else if seen_calls.contains(&r.tool_call_id) {
+                answered.insert(r.tool_call_id.clone());
+                kept_results.push(r);
+            }
+        }
+        t.tool_results = kept_results;
+        if t.role == Role::Tool && t.tool_results.is_empty() && !t.text.trim().is_empty() {
+            t.role = Role::User;
         }
     }
-    let last = turns.len().saturating_sub(1);
     let mut i = 0;
-    while i < turns.len() {
-        if i >= last {
-            break;
-        }
+    while i + 1 < turns.len() {
         let missing: Vec<(String, String, ToolKind)> = turns[i]
             .tool_calls
             .iter()
@@ -1005,16 +1112,19 @@ fn repair_tool_pairs(turns: &mut Vec<Turn>) {
         if !missing.is_empty() {
             let results: Vec<ToolResult> = missing
                 .into_iter()
-                .map(|(id, name, kind)| ToolResult {
-                    tool_call_id: id,
-                    tool_name: name,
-                    kind,
-                    content: "[no result recorded in the original session]".to_string(),
-                    is_error: false,
-                    exit_code: None,
-                    duration_ms: None,
-                    folded: true,
-                    original_tokens: 0,
+                .map(|(id, name, kind)| {
+                    answered.insert(id.clone());
+                    ToolResult {
+                        tool_call_id: id,
+                        tool_name: name,
+                        kind,
+                        content: "[no result recorded in the original session]".to_string(),
+                        is_error: false,
+                        exit_code: None,
+                        duration_ms: None,
+                        folded: true,
+                        original_tokens: 0,
+                    }
                 })
                 .collect();
             let idx = turns[i].index;
@@ -1044,57 +1154,202 @@ fn repair_tool_pairs(turns: &mut Vec<Turn>) {
     });
 }
 
-/// Last line of defence for `--budget`: token estimates of clipped text can drift, so if the total
-/// is still over, drop the oldest kept turns (a tool call together with its results), then cut the
-/// header, until it fits. Keeps the header's kept-turns marker accurate.
+/// Exact per-turn token contribution matching `JauntBundle::recompute_stats()`.
+fn turn_stats_tokens(t: &Turn) -> usize {
+    let mut total = estimate_tokens(&t.text);
+    if let Some(ref th) = t.thinking {
+        total += estimate_tokens(th);
+    }
+    for tc in &t.tool_calls {
+        total += if tc.raw_tokens > 0 {
+            tc.raw_tokens
+        } else {
+            estimate_tokens(&tc.name) + estimate_json_tokens(&tc.arguments)
+        };
+    }
+    for tr in &t.tool_results {
+        total += estimate_tokens(&tr.content);
+    }
+    total
+}
+
+/// Last line of defence for `--budget`: single-pass O(N) drop of oldest kept turns (each tool call
+/// together with its results), then exact binary-searched header trim if still over budget.
+/// Guarantees `out.stats.total <= budget` for every budget (including 0) and keeps the header's
+/// kept-turns marker accurate before any final header trim.
 fn enforce_budget(out: &mut JauntBundle, budget: usize) {
-    let mut rounds = 0;
-    while out.stats.total > budget && rounds < 2000 {
-        rounds += 1;
-        if out.turns.len() > 1 {
-            let removed = out.turns.remove(1);
-            let ids: HashSet<String> = removed.tool_calls.iter().map(|c| c.id.clone()).collect();
-            if !ids.is_empty() {
-                for t in out.turns.iter_mut().skip(1) {
-                    t.tool_results.retain(|r| !ids.contains(&r.tool_call_id));
+    if out.stats.total <= budget {
+        return;
+    }
+
+    let n = out.turns.len();
+    let mut running = out.stats.total;
+    let mut dropped_turn = vec![false; n];
+    let mut dropped_result: Vec<Vec<bool>> = out
+        .turns
+        .iter()
+        .map(|t| vec![false; t.tool_results.len()])
+        .collect();
+
+    // Map tool_call_id -> [(turn_idx, result_idx)] and count surviving calls per ID so dropping a
+    // call only drops its results once no later surviving turn still references the same call ID.
+    let mut call_counts: HashMap<String, usize> = HashMap::new();
+    let mut result_owners: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+    for (ti, t) in out.turns.iter().enumerate().skip(1) {
+        for tc in &t.tool_calls {
+            if !tc.id.is_empty() {
+                *call_counts.entry(tc.id.clone()).or_insert(0) += 1;
+            }
+        }
+        for (ri, r) in t.tool_results.iter().enumerate() {
+            if !r.tool_call_id.is_empty() {
+                result_owners
+                    .entry(r.tool_call_id.clone())
+                    .or_default()
+                    .push((ti, ri));
+            }
+        }
+    }
+
+    for idx in 1..n {
+        if running <= budget {
+            break;
+        }
+        if dropped_turn[idx] {
+            continue;
+        }
+        dropped_turn[idx] = true;
+        // Subtract this turn's remaining (not-yet-dropped) tokens.
+        let t = &out.turns[idx];
+        let mut t_tok = estimate_tokens(&t.text);
+        if let Some(ref th) = t.thinking {
+            t_tok += estimate_tokens(th);
+        }
+        for tc in &t.tool_calls {
+            t_tok += if tc.raw_tokens > 0 {
+                tc.raw_tokens
+            } else {
+                estimate_tokens(&tc.name) + estimate_json_tokens(&tc.arguments)
+            };
+        }
+        for (ri, tr) in t.tool_results.iter().enumerate() {
+            if !dropped_result[idx][ri] {
+                dropped_result[idx][ri] = true;
+                t_tok += estimate_tokens(&tr.content);
+            }
+        }
+        running = running.saturating_sub(t_tok);
+
+        for tc in &t.tool_calls {
+            if tc.id.is_empty() {
+                continue;
+            }
+            let remaining = call_counts
+                .get_mut(&tc.id)
+                .map(|c| {
+                    *c = c.saturating_sub(1);
+                    *c
+                })
+                .unwrap_or(0);
+            if remaining == 0
+                && let Some(owners) = result_owners.get(&tc.id)
+            {
+                for &(ti, ri) in owners {
+                    if !dropped_turn[ti] && !dropped_result[ti][ri] {
+                        dropped_result[ti][ri] = true;
+                        let r_tok = estimate_tokens(&out.turns[ti].tool_results[ri].content);
+                        running = running.saturating_sub(r_tok);
+                    }
                 }
-                let mut first = true;
-                out.turns.retain(|t| {
-                    let keep = first
-                        || !(t.text.trim().is_empty()
-                            && t.thinking.is_none()
-                            && t.tool_calls.is_empty()
-                            && t.tool_results.is_empty());
-                    first = false;
-                    keep
-                });
             }
-        } else if let Some(h) = out.turns.first_mut() {
-            let keep = h.text.len() * 9 / 10;
-            if keep < 64 {
-                break;
-            }
-            h.text = safe_truncate_utf8(&h.text, keep);
-            h.text
-                .push_str("\n... [handoff capped to strict --budget ceiling]\n");
         }
-        out.recompute_stats();
     }
-    if rounds > 0 {
-        if let Some(h) = out.turns.first_mut()
-            && let Some(i) = h.text.rfind(KEPT_MARKER)
+
+    // Rebuild surviving turns in one linear pass, skipping turns whose tool results were all dropped.
+    let mut rebuilt = Vec::with_capacity(n);
+    for (i, mut t) in out.turns.drain(..).enumerate() {
+        if i == 0 {
+            rebuilt.push(t);
+            continue;
+        }
+        if dropped_turn[i] {
+            continue;
+        }
+        if dropped_result[i].iter().any(|&d| d) {
+            let flags = &dropped_result[i];
+            let mut kept_res = Vec::with_capacity(t.tool_results.len());
+            for (ri, r) in t.tool_results.into_iter().enumerate() {
+                if !flags[ri] {
+                    kept_res.push(r);
+                }
+            }
+            t.tool_results = kept_res;
+        }
+        if t.text.trim().is_empty()
+            && t.thinking.is_none()
+            && t.tool_calls.is_empty()
+            && t.tool_results.is_empty()
         {
-            h.text.truncate(i);
-            let kept = out.turns.len() - 1;
-            out.turns[0]
-                .text
-                .push_str(&format!("{}{} -->\n", KEPT_MARKER, kept));
+            continue;
         }
-        for (i, t) in out.turns.iter_mut().enumerate() {
-            t.index = i;
-        }
-        out.recompute_stats();
+        rebuilt.push(t);
     }
+    out.turns = rebuilt;
+
+    // Update KEPT_MARKER on the header BEFORE trimming the header so updating it never exceeds budget.
+    let kept = out.turns.len().saturating_sub(1);
+    if let Some(h) = out.turns.first_mut()
+        && let Some(i) = h.text.rfind(KEPT_MARKER)
+    {
+        h.text.truncate(i);
+        h.text.push_str(&format!("{}{} -->\n", KEPT_MARKER, kept));
+    }
+
+    // If only the header remains and it still exceeds budget, binary-search an exact byte cap.
+    if out.turns.len() == 1
+        && let Some(h) = out.turns.first_mut()
+        && turn_stats_tokens(h) > budget
+    {
+        if budget == 0 {
+            h.text.clear();
+        } else {
+            let body = match h.text.rfind(KEPT_MARKER) {
+                Some(i) => h.text[..i].trim_end(),
+                None => h.text.as_str(),
+            };
+            let suffix = format!(
+                "\n... [handoff capped to strict --budget ceiling]\n{}{} -->\n",
+                KEPT_MARKER, kept
+            );
+            let use_suffix = estimate_tokens(&suffix) < budget;
+            let suffix_str = if use_suffix { suffix.as_str() } else { "" };
+
+            let mut lo = 0usize;
+            let mut hi = body.len();
+            let mut best = 0usize;
+            while lo <= hi {
+                let mid = lo + (hi - lo) / 2;
+                let mut cand = safe_truncate_utf8(body, mid);
+                cand.push_str(suffix_str);
+                if estimate_tokens(&cand) <= budget {
+                    best = mid;
+                    lo = mid + 1;
+                } else if mid == 0 {
+                    break;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            let mut capped = safe_truncate_utf8(body, best);
+            capped.push_str(suffix_str);
+            h.text = capped;
+        }
+    }
+
+    for (i, t) in out.turns.iter_mut().enumerate() {
+        t.index = i;
+    }
+    out.recompute_stats();
 }
 
 fn select_turns_within_budget(
@@ -1599,6 +1854,166 @@ fn command_key(cmd: &str) -> String {
     one_line_clip(cmd, 100).trim_end_matches('…').to_string()
 }
 
+/// Normalize a shell command by taking its final chained segment, stripping leading env vars
+/// (`FOO=bar`) and trailing output redirects/pipes (`2>&1`, `| tail`, `| head`), and lowercasing.
+fn normalize_shell_cmd(cmd: &str) -> String {
+    let flat = cmd.split_whitespace().collect::<Vec<_>>().join(" ");
+    let seg = flat
+        .rsplit("&&")
+        .next()
+        .unwrap_or(&flat)
+        .rsplit(';')
+        .next()
+        .unwrap_or(&flat)
+        .trim();
+    let before_pipe = seg.split(" | ").next().unwrap_or(seg).trim();
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut past_env = false;
+    for tok in before_pipe.split_whitespace() {
+        if !past_env {
+            let is_env = tok.split_once('=').is_some_and(|(k, _)| {
+                !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+            if is_env || tok == "env" {
+                continue;
+            }
+            past_env = true;
+        }
+        if tok == "2>&1"
+            || tok.starts_with("2>")
+            || tok.starts_with("1>")
+            || tok == ">"
+            || tok == ">>"
+        {
+            break;
+        }
+        tokens.push(tok);
+    }
+    tokens.join(" ").to_ascii_lowercase()
+}
+
+/// Classify common test/build runner commands as `(family, is_broad_suite)`.
+/// A broad passing run (e.g. `cargo test`, `pytest -q`, `go test ./...`) resolves earlier
+/// filtered failures from the same runner family without clearing unrelated failing suites.
+fn test_or_build_runner(norm_cmd: &str) -> Option<(&'static str, bool)> {
+    let toks: Vec<&str> = norm_cmd.split_whitespace().collect();
+    if toks.is_empty() {
+        return None;
+    }
+    match toks[0] {
+        "cargo" => {
+            let sub = toks.get(1).copied()?;
+            let rest = &toks[2..];
+            let has_filter = rest.iter().any(|t| {
+                !t.starts_with('-')
+                    || matches!(
+                        *t,
+                        "--test" | "--bin" | "--example" | "--bench" | "-p" | "--package" | "--"
+                    )
+            });
+            match sub {
+                "test" => Some(("cargo-test", !has_filter)),
+                "check" | "build" => Some(("cargo-build", !has_filter)),
+                "clippy" => Some(("cargo-clippy", !has_filter)),
+                _ => None,
+            }
+        }
+        "pytest" | "py.test" => {
+            let rest = &toks[1..];
+            let has_filter = rest
+                .iter()
+                .any(|t| !t.starts_with('-') || *t == "-k" || *t == "-m");
+            Some(("pytest", !has_filter))
+        }
+        "python" | "python3" => {
+            if toks.get(1) == Some(&"-m") && toks.get(2) == Some(&"pytest") {
+                let rest = &toks[3..];
+                let has_filter = rest
+                    .iter()
+                    .any(|t| !t.starts_with('-') || *t == "-k" || *t == "-m");
+                Some(("pytest", !has_filter))
+            } else {
+                None
+            }
+        }
+        "uv" => {
+            if toks.get(1) == Some(&"run") && toks.get(2) == Some(&"pytest") {
+                let rest = &toks[3..];
+                let has_filter = rest
+                    .iter()
+                    .any(|t| !t.starts_with('-') || *t == "-k" || *t == "-m");
+                Some(("pytest", !has_filter))
+            } else {
+                None
+            }
+        }
+        "go" => {
+            let sub = toks.get(1).copied()?;
+            let rest = &toks[2..];
+            let broad = (rest.is_empty() || rest.contains(&"./...")) && !rest.contains(&"-run");
+            match sub {
+                "test" => Some(("go-test", broad)),
+                "build" | "vet" => Some(("go-build", broad)),
+                _ => None,
+            }
+        }
+        "npm" | "pnpm" | "yarn" | "bun" => {
+            let (kind, rest) = match (toks.get(1).copied(), toks.get(2).copied()) {
+                (Some("test"), _) => ("js-test", &toks[2..]),
+                (Some("run"), Some("test")) => ("js-test", &toks[3..]),
+                (Some("build"), _) => ("js-build", &toks[2..]),
+                (Some("run"), Some("build")) => ("js-build", &toks[3..]),
+                _ => return None,
+            };
+            let has_filter = rest.iter().any(|t| !t.starts_with('-') || *t == "--");
+            Some((kind, !has_filter))
+        }
+        "vitest" | "jest" => {
+            let rest = &toks[1..];
+            let has_filter = rest.iter().any(|t| !t.starts_with('-') && *t != "run");
+            Some(("js-test", !has_filter))
+        }
+        "tsc" => {
+            let rest = &toks[1..];
+            let has_filter = rest.iter().any(|t| !t.starts_with('-'));
+            Some(("js-build", !has_filter))
+        }
+        "npx" => match toks.get(1).copied() {
+            Some("vitest" | "jest") => {
+                let rest = &toks[2..];
+                let has_filter = rest.iter().any(|t| !t.starts_with('-') && *t != "run");
+                Some(("js-test", !has_filter))
+            }
+            Some("tsc") => {
+                let rest = &toks[2..];
+                let has_filter = rest.iter().any(|t| !t.starts_with('-'));
+                Some(("js-build", !has_filter))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn command_resolves(passing: &str, failing: &str) -> bool {
+    if command_key(passing) == command_key(failing) {
+        return true;
+    }
+    let norm_p = normalize_shell_cmd(passing);
+    let norm_f = normalize_shell_cmd(failing);
+    if !norm_p.is_empty() && norm_p == norm_f {
+        return true;
+    }
+    if let (Some((fam_p, broad_p)), Some((fam_f, _))) =
+        (test_or_build_runner(&norm_p), test_or_build_runner(&norm_f))
+        && broad_p
+        && (fam_p == fam_f || (fam_p == "cargo-test" && fam_f == "cargo-build"))
+    {
+        return true;
+    }
+    false
+}
+
 /// One failure = command + its first meaningful error line. Clipping and re-reading a header can
 /// change the rest of the output, but not its first error line, so re-read copies still match.
 fn failure_key(cmd: &str, err: &str) -> String {
@@ -1913,14 +2328,45 @@ fn is_error_interesting_line(line: &str) -> bool {
         || lower.contains("exited with code")
 }
 
+fn is_build_progress_noise(line: &str) -> bool {
+    let t = line.trim_start();
+    const PREFIXES: &[&str] = &[
+        "Compiling ",
+        "Checking ",
+        "Downloading ",
+        "Downloaded ",
+        "Updating ",
+        "Fresh ",
+        "Locking ",
+        "Blocking waiting for file lock",
+        "Packaging ",
+        "Documenting ",
+    ];
+    PREFIXES.iter().any(|p| t.starts_with(p))
+}
+
 /// Extract exact compiler errors, panic traces, and failing assertions with surrounding context lines,
 /// dropping repetitive build progress (`Compiling ...`, passing test lines) cleanly.
 pub fn extract_error_block(output: &str, max_bytes: usize) -> String {
-    if output.len() <= max_bytes {
-        return output.trim().to_string();
+    // Strip pure build-progress lines (`Compiling ...`, `Checking ...`) even on short outputs so
+    // noise never crowds the error block when a compiler error follows 30 lines of crate progress.
+    let raw_lines: Vec<&str> = output.lines().collect();
+    let filtered: Vec<&str> = raw_lines
+        .iter()
+        .copied()
+        .filter(|l| !is_build_progress_noise(l))
+        .collect();
+    let lines: Vec<&str> = if filtered.iter().any(|l| !l.trim().is_empty()) {
+        filtered
+    } else {
+        raw_lines
+    };
+
+    let joined_len: usize = lines.iter().map(|l| l.len() + 1).sum();
+    if joined_len <= max_bytes {
+        return lines.join("\n").trim().to_string();
     }
 
-    let lines: Vec<&str> = output.lines().collect();
     let mut keep = vec![false; lines.len()];
     let mut any_match = false;
 
@@ -1944,6 +2390,11 @@ pub fn extract_error_block(output: &str, max_bytes: usize) -> String {
                     out.push_str("...\n");
                 }
                 if out.len() + line.len() + 1 > max_bytes {
+                    if out.is_empty() {
+                        let cap = max_bytes.saturating_sub(36);
+                        out.push_str(&safe_truncate_utf8(line, cap));
+                        out.push('\n');
+                    }
                     out.push_str("... [error output capped to budget]\n");
                     break;
                 }
@@ -1959,6 +2410,10 @@ pub fn extract_error_block(output: &str, max_bytes: usize) -> String {
         let tail_start = lines.len().saturating_sub(30);
         for line in &lines[tail_start..] {
             if out.len() + line.len() + 1 > max_bytes {
+                if out.is_empty() {
+                    out.push_str(&safe_truncate_utf8(line, max_bytes));
+                    out.push('\n');
+                }
                 break;
             }
             out.push_str(line);
@@ -2068,11 +2523,28 @@ fn summarize_older_assistant_text(text: &str, max_bytes: usize) -> String {
             out.push_str(l);
             out.push('\n');
         } else {
+            if out.is_empty() {
+                out.push_str(&safe_truncate_utf8(l, max_bytes.saturating_sub(30)));
+                out.push('\n');
+            }
             out.push_str("...[older response compacted]");
             break;
         }
     }
     out
+}
+
+fn contains_marker_at_word_boundary(haystack: &str, marker: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(marker) {
+        let pos = start + rel;
+        if pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric() {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
 }
 
 fn extract_decisions_from_text(
@@ -2122,7 +2594,10 @@ fn extract_decisions_from_text(
             continue;
         }
         let lower = line.to_ascii_lowercase();
-        if MARKERS.iter().any(|m| lower.contains(m)) {
+        if MARKERS
+            .iter()
+            .any(|m| contains_marker_at_word_boundary(&lower, m))
+        {
             let key = normalize_dedup_key(line);
             if seen.insert(key) {
                 out.push(DecisionItem {
@@ -2198,10 +2673,29 @@ fn is_substantive_goal(s: &str) -> bool {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
-    !matches!(
+    if matches!(
         lower.as_str(),
         "ok" | "okay" | "continue" | "go ahead" | "yes" | "looks good" | "do it" | "proceed"
-    )
+    ) {
+        return false;
+    }
+    let has_concrete_ref = trimmed.contains('/')
+        || trimmed.contains('_')
+        || trimmed.contains('`')
+        || trimmed.contains("::");
+    !(trimmed.len() < 32
+        && !has_concrete_ref
+        && (lower.starts_with("now ")
+            || lower.starts_with("next ")
+            || lower.starts_with("great")
+            || lower.starts_with("thanks")
+            || lower.starts_with("awesome")
+            || lower.starts_with("nice")
+            || lower.starts_with("cool")
+            || lower.starts_with("ok ")
+            || lower.starts_with("okay ")
+            || lower.starts_with("go ahead")
+            || lower.starts_with("continue")))
 }
 
 fn clip_goal(s: &str, max_bytes: usize) -> String {

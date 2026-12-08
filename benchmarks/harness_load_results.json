@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-08T18:05:33+0530",
+  "generated_at": "2026-12-08T19:07:59+0530",
   "machine": "darwin-arm64",
   "budget_tokens": 8000,
   "facts_checked": [
@@ -20,19 +20,19 @@
       "target": "claude",
       "harness_binary": "claude",
       "harness_version": "2.1.337 (Claude Code)",
-      "jaunt_ms": 7,
+      "jaunt_ms": 8,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 7925,
-        "reduction_pct": 85.7256074497019
+        "compacted_tokens": 7849,
+        "reduction_pct": 85.86249752337038
       },
-      "written": "$HOME/.claude/projects/-private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router/b6ef7c64-52f2-4bc9-af04-1f4464f34c68.jsonl",
-      "resume_command": "claude --resume b6ef7c64-52f2-4bc9-af04-1f4464f34c68",
+      "written": "$HOME/.claude/projects/-private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-ti9xw9oa-hyper-router/34182f49-1bb8-41d9-a88d-bab43f4b2864.jsonl",
+      "resume_command": "claude --resume 34182f49-1bb8-41d9-a88d-bab43f4b2864",
       "steps": [
         {
-          "cmd": "claude -p What exact compiler error are we fixing, in which file, and what is the next step? --resume b6ef7c64-52f2-4bc9-af04-1f4464f34c68 --model sonnet",
+          "cmd": "claude -p What exact compiler error are we fixing, in which file, and what is the next step? --resume 34182f49-1bb8-41d9-a88d-bab43f4b2864 --model sonnet",
           "exit": 0,
-          "ms": 435,
+          "ms": 411,
           "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
           "stderr_tail": ""
         }
@@ -40,7 +40,7 @@
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "anthropic",
-      "main_request_bytes": 79758,
+      "main_request_bytes": 79416,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -59,27 +59,27 @@
       "target": "codex",
       "harness_binary": "codex",
       "harness_version": "codex-cli 0.174.0",
-      "jaunt_ms": 21,
+      "jaunt_ms": 9,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 7925,
-        "reduction_pct": 85.7256074497019
+        "compacted_tokens": 7849,
+        "reduction_pct": 85.86249752337038
       },
-      "written": "$HOME/.codex/sessions/2026/12/08/rollout-2026-12-08T12-35-22-4312c98c-fcfd-40db-88a6-06b630997ea3.jsonl",
-      "resume_command": "codex resume 4312c98c-fcfd-40db-88a6-06b630997ea3",
+      "written": "$HOME/.codex/sessions/2026/12/08/rollout-2026-12-08T13-37-50-63b3d6e3-1e27-442d-9916-1db23a8ee464.jsonl",
+      "resume_command": "codex resume 63b3d6e3-1e27-442d-9916-1db23a8ee464",
       "steps": [
         {
-          "cmd": "codex exec resume 4312c98c-fcfd-40db-88a6-06b630997ea3 What exact compiler error are we fixing, in which file, and what is the next step?",
+          "cmd": "codex exec resume 63b3d6e3-1e27-442d-9916-1db23a8ee464 What exact compiler error are we fixing, in which file, and what is the next step?",
           "exit": 0,
-          "ms": 2423,
+          "ms": 558,
           "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
-          "stderr_tail": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\nOpenAI Codex v0.174.0\n--------\nworkdir: /private/var/folders/66/3w1lhzx11rz_9y99yfh5cyz00000gn/T/jaunt-load-vr_5eb4z/hyper-router\nmodel: mock-model\nprovider: mock\napproval: on-request\nsandbox: read-only\nreasoning effort: none\nreasoning summaries: none\nsession id: 4312c98c-fcfd-40db-88a6-06b630997ea3\n--------\nuser\nWhat exact compiler error are we fixing, in which file, and what is the next step?\nwarning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\ncodex\nJAUNT_MOCK_REPLY_OK\ntokens used\n105\n"
+          "stderr_tail": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\nOpenAI Codex v0.174.0\n--------\nworkdir: /private/var/folders/66/3w1lhzx11rz_9y99yfh5cyz00000gn/T/jaunt-load-ti9xw9oa/hyper-router\nmodel: mock-model\nprovider: mock\napproval: on-request\nsandbox: read-only\nreasoning effort: none\nreasoning summaries: none\nsession id: 63b3d6e3-1e27-442d-9916-1db23a8ee464\n--------\nuser\nWhat exact compiler error are we fixing, in which file, and what is the next step?\nwarning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\ncodex\nJAUNT_MOCK_REPLY_OK\ntokens used\n105\n"
         }
       ],
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "responses",
-      "main_request_bytes": 74103,
+      "main_request_bytes": 73761,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -98,26 +98,26 @@
       "target": "opencode",
       "harness_binary": "opencode",
       "harness_version": "1.19.6",
-      "jaunt_ms": 17,
+      "jaunt_ms": 25,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 7925,
-        "reduction_pct": 85.7256074497019
+        "compacted_tokens": 7849,
+        "reduction_pct": 85.86249752337038
       },
-      "written": "$HOME/.local/share/opencode/storage/jaunt-imports/ses_daa592fb2ffeqaGu4GAJKfItFW.json",
-      "resume_command": "opencode import '$HOME/.local/share/opencode/storage/jaunt-imports/ses_daa592fb2ffeqaGu4GAJKfItFW.json' && opencode -s ses_daa592fb2ffeqaGu4GAJKfItFW",
+      "written": "$HOME/.local/share/opencode/storage/jaunt-imports/ses_daa200667ffe3j7Bsv3qjNmPus.json",
+      "resume_command": "opencode import '$HOME/.local/share/opencode/storage/jaunt-imports/ses_daa200667ffe3j7Bsv3qjNmPus.json' && opencode -s ses_daa200667ffe3j7Bsv3qjNmPus",
       "steps": [
         {
-          "cmd": "opencode import $HOME/.local/share/opencode/storage/jaunt-imports/ses_daa592fb2ffeqaGu4GAJKfItFW.json",
+          "cmd": "opencode import $HOME/.local/share/opencode/storage/jaunt-imports/ses_daa200667ffe3j7Bsv3qjNmPus.json",
           "exit": 0,
-          "ms": 411,
-          "stdout_tail": "Imported session: ses_daa592fb2ffeqaGu4GAJKfItFW\n",
+          "ms": 516,
+          "stdout_tail": "Imported session: ses_daa200667ffe3j7Bsv3qjNmPus\n",
           "stderr_tail": ""
         },
         {
-          "cmd": "opencode run -s ses_daa592fb2ffeqaGu4GAJKfItFW What exact compiler error are we fixing, in which file, and what is the next step?",
+          "cmd": "opencode run -s ses_daa200667ffe3j7Bsv3qjNmPus What exact compiler error are we fixing, in which file, and what is the next step?",
           "exit": 0,
-          "ms": 990,
+          "ms": 1356,
           "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
           "stderr_tail": "\u001b[0m\n> build \u00b7 claude-sonnet-5-5\n\u001b[0m\n"
         }
@@ -125,7 +125,7 @@
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "anthropic",
-      "main_request_bytes": 61565,
+      "main_request_bytes": 61223,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -144,19 +144,19 @@
       "target": "pi",
       "harness_binary": "pi",
       "harness_version": "1.8.0",
-      "jaunt_ms": 6,
+      "jaunt_ms": 10,
       "compaction": {
         "original_tokens": 55519,
-        "compacted_tokens": 7925,
-        "reduction_pct": 85.7256074497019
+        "compacted_tokens": 7849,
+        "reduction_pct": 85.86249752337038
       },
-      "written": "$HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router--/2026-12-08T12-35-27-025Z_345accf6-ffd3-4708-b1d9-29664efa90f7.jsonl",
-      "resume_command": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router--/2026-12-08T12-35-27-025Z_345accf6-ffd3-4708-b1d9-29664efa90f7.jsonl",
+      "written": "$HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-ti9xw9oa-hyper-router--/2026-12-08T13-37-53-671Z_8fd84faf-ecbc-4530-8464-f078e6c408d8.jsonl",
+      "resume_command": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-ti9xw9oa-hyper-router--/2026-12-08T13-37-53-671Z_8fd84faf-ecbc-4530-8464-f078e6c408d8.jsonl",
       "steps": [
         {
-          "cmd": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-vr_5eb4z-hyper-router--/2026-12-08T12-35-27-025Z_345accf6-ffd3-4708-b1d9-29664efa90f7.jsonl -p What exact compiler error are we fixing, in which file, and what is the next step? --provider mock --model mock-model --offline -ne -ns -nc -np --no-mcp -na",
+          "cmd": "pi --session $HOME/.pi/agent/sessions/--private-var-folders-66-3w1lhzx11rz_9y99yfh5cyz00000gn-T-jaunt-load-ti9xw9oa-hyper-router--/2026-12-08T13-37-53-671Z_8fd84faf-ecbc-4530-8464-f078e6c408d8.jsonl -p What exact compiler error are we fixing, in which file, and what is the next step? --provider mock --model mock-model --offline -ne -ns -nc -np --no-mcp -na",
           "exit": 0,
-          "ms": 162,
+          "ms": 222,
           "stdout_tail": "JAUNT_MOCK_REPLY_OK\n",
           "stderr_tail": ""
         }
@@ -164,7 +164,7 @@
       "model_requests": 1,
       "loaded_and_replied": true,
       "main_request_kind": "anthropic",
-      "main_request_bytes": 34845,
+      "main_request_bytes": 34503,
       "facts_reached_model": {
         "user goal": true,
         "modified file": true,
@@ -181,14 +181,14 @@
         "still_running_after_s": 6.0,
         "exit_code": null,
         "crash_marker_found": false,
-        "screen_bytes": 7351
+        "screen_bytes": 7201
       },
       "pass": true
     },
     {
       "target": "agy",
       "mode": "handoff prompt (no native resume)",
-      "resume_command": "agy -i \"$(cat '$HOME/brain/31069e38-4dfc-4ab9-b51d-3c30e9ef3a49/.system_generated/logs/jaunt-handoff.md')\"",
+      "resume_command": "agy -i \"$(cat $HOME/brain/767c0b4b-9aee-482e-bf1e-d9a12f113cbc/.system_generated/logs/jaunt-handoff.md)\"",
       "facts_in_handoff": {
         "user goal": true,
         "modified file": true,

@@ -531,3 +531,189 @@ fn same_harness_fork_and_head_drift_safety_guard() {
 
     cleanup_forks(root, Some(&manifest.fork_id), false).unwrap();
 }
+
+#[test]
+fn fork_apply_aliases_ambiguity_post_fork_drift_and_branch_commits() {
+    let repo = setup_dirty_git_repo();
+    let root = repo.path();
+    let fake_home = TempDir::new().unwrap();
+    let roots = HarnessRoots {
+        claude_projects_dir: Some(fake_home.path().join("claude")),
+        codex_sessions_dir: Some(fake_home.path().join("codex")),
+        ..Default::default()
+    };
+
+    // 1. `jaunt fork claude codex` -> commit inside Claude slot -> compare sees commit -> `--apply claude` alias works!
+    let manifest = create_fork(
+        root,
+        None,
+        &ForkOptions {
+            harness_a: Harness::ClaudeCode,
+            harness_b: Harness::Codex,
+            budget_tokens: 4_000,
+            worktree_root: None,
+        },
+        &roots,
+    )
+    .unwrap();
+
+    // Make a COMMIT on slot A's fork branch (previously missed by `git diff HEAD`)
+    fs::write(
+        manifest.slot_a.worktree_path.join("src/router.rs"),
+        "line1: staged_header\nline2: FIXED_LOCKFREE\nline3: end\n",
+    )
+    .unwrap();
+    fs::write(
+        manifest.slot_a.worktree_path.join("src/new_helper.rs"),
+        "pub fn committed_fix() -> bool { true }\n",
+    )
+    .unwrap();
+    git(
+        &manifest.slot_a.worktree_path,
+        &["add", "src/router.rs", "src/new_helper.rs"],
+    );
+    git(
+        &manifest.slot_a.worktree_path,
+        &["commit", "-q", "-m", "agent committed fix"],
+    );
+
+    let cmp = compare_fork(root, Some(&manifest.fork_id), Some("sh tests/check.sh")).unwrap();
+    assert!(cmp.slot_a.test_result.as_ref().unwrap().passed);
+    assert!(
+        cmp.slot_a.lines_added > 0,
+        "compare must measure committed edits against base_head"
+    );
+    assert!(
+        cmp.slot_a
+            .files_touched_since_checkpoint
+            .contains(&"src/new_helper.rs".to_string()),
+        "committed file must appear in files_touched_since_checkpoint"
+    );
+
+    // 2. Post-fork working-tree edit on primary repo -> apply_winner MUST refuse safely!
+    fs::write(
+        root.join("src/server.rs"),
+        "pub fn port() -> u16 { 9999 }\n",
+    )
+    .unwrap();
+    let drift_err = apply_winner(root, Some(&manifest.fork_id), "claude").unwrap_err();
+    assert!(
+        drift_err.to_string().contains("changed since fork"),
+        "expected post-fork working-tree drift error, got: {drift_err}"
+    );
+    // Restore primary file to fork-time state -> `--apply claude` CLI alias succeeds!
+    fs::write(
+        root.join("src/server.rs"),
+        "pub fn port() -> u16 { 8080 }\n",
+    )
+    .unwrap();
+    let applied = apply_winner(root, Some(&manifest.fork_id), "claude").unwrap();
+    assert_eq!(applied.winner_label, "claude_code");
+    assert!(
+        fs::read_to_string(root.join("src/router.rs"))
+            .unwrap()
+            .contains("FIXED_LOCKFREE")
+    );
+    assert!(root.join("src/new_helper.rs").exists());
+    cleanup_forks(root, Some(&manifest.fork_id), false).unwrap();
+
+    // 3. Same-harness fork (`codex codex`) rejects ambiguous selector `"codex"`
+    let same = create_fork(
+        root,
+        None,
+        &ForkOptions {
+            harness_a: Harness::Codex,
+            harness_b: Harness::Codex,
+            budget_tokens: 4_000,
+            worktree_root: None,
+        },
+        &roots,
+    )
+    .unwrap();
+    let ambig = apply_winner(root, Some(&same.fork_id), "codex").unwrap_err();
+    assert!(
+        ambig.to_string().contains("ambiguous"),
+        "expected ambiguity error, got: {ambig}"
+    );
+    // Path traversal fork_id must also be rejected
+    assert!(compare_fork(root, Some("../escape"), None).is_err());
+    cleanup_forks(root, Some(&same.fork_id), false).unwrap();
+}
+
+#[test]
+fn cli_flag_validation_and_bare_out_paths() {
+    let bin = env!("CARGO_BIN_EXE_jaunt");
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("src.jsonl");
+    fs::write(
+        &src,
+        generate_synthetic_session(Harness::ClaudeCode, tmp.path()),
+    )
+    .unwrap();
+
+    let run = |args: &[&str]| {
+        Command::new(bin)
+            .args(args)
+            .current_dir(tmp.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+
+    // Invalid flag combinations must fail cleanly with non-zero exit
+    assert!(
+        !run(&[
+            "to",
+            "codex",
+            "--from",
+            src.to_str().unwrap(),
+            "--launch",
+            "--json"
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        !run(&[
+            "to",
+            "codex",
+            "--from",
+            src.to_str().unwrap(),
+            "--launch",
+            "--dry-run"
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        !run(&[
+            "to",
+            "markdown",
+            "--from",
+            src.to_str().unwrap(),
+            "--launch"
+        ])
+        .status
+        .success()
+    );
+    assert!(!run(&["list", "--pick", "--json"]).status.success());
+
+    // Bare relative --out filename (empty parent()) works for every target
+    for (target, file) in [
+        ("claude", "bare-cc.jsonl"),
+        ("codex", "bare-cx.jsonl"),
+        ("pi", "bare-pi.jsonl"),
+        ("opencode", "bare-oc.json"),
+        ("agy", "bare-agy.jsonl"),
+        ("markdown", "bare.md"),
+        ("json", "bare.json"),
+    ] {
+        let out = run(&["to", target, "--from", src.to_str().unwrap(), "--out", file]);
+        assert!(
+            out.status.success(),
+            "bare --out failed for {target}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(tmp.path().join(file).exists(), "missing bare output {file}");
+    }
+}

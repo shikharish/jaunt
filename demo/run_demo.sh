@@ -5,8 +5,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JAUNT_BIN="$ROOT_DIR/target/release/jaunt"
 
 if [[ ! -x "$JAUNT_BIN" ]]; then
-  echo "[demo] Building optimized release binary..."
-  (cd "$ROOT_DIR" && cargo build --release --bin jaunt --quiet)
+  if command -v jaunt >/dev/null 2>&1; then
+    JAUNT_BIN="$(command -v jaunt)"
+  else
+    echo "[demo] Building optimized release binary..."
+    (cd "$ROOT_DIR" && cargo build --release --bin jaunt --quiet)
+  fi
 fi
 
 KEEP_TMP=0
@@ -291,4 +295,4 @@ echo ""
 echo "Verifying primary repository directly:"
 (cd "$REPO_DIR" && bash tests/verify.sh)
 echo ""
-echo "Demo complete! Zero cloud calls, zero lost context, zero manual git stashing."
+echo "Demo complete. Primary repo passes tests and temporary worktrees were removed."

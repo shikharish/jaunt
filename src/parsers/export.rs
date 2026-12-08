@@ -45,12 +45,19 @@ pub fn render_full_markdown(bundle: &JauntBundle) -> String {
                 ));
             }
             for tr in &turn.tool_results {
-                let status = if tr.is_error { "ERROR" } else { "ok" };
+                let detected_exit = tr
+                    .exit_code
+                    .or_else(|| crate::compact::detect_exit_code(&tr.content));
+                let failed = tr.is_error
+                    || detected_exit.is_some_and(|c| c != 0)
+                    || (tr.kind == crate::ir::ToolKind::Shell
+                        && crate::compact::has_hard_error_signature(&tr.content));
+                let status = if failed { "ERROR" } else { "ok" };
+                let body = tr.content.trim();
+                let fence = if body.contains("```") { "````" } else { "```" };
                 md.push_str(&format!(
-                    "\n**Tool `{}` ({})**:\n```text\n{}\n```\n",
-                    tr.tool_name,
-                    status,
-                    tr.content.trim()
+                    "\n**Tool `{}` ({})**:\n{}text\n{}\n{}\n",
+                    tr.tool_name, status, fence, body, fence
                 ));
             }
         }
@@ -86,8 +93,14 @@ pub fn write_markdown(
     let out_path = match out_override {
         Some(p) => p.to_path_buf(),
         None => {
-            crate::fork::try_exclude_jaunt_in_repo(Path::new("."));
-            PathBuf::from(format!(".jaunt/handoff-{}.md", &new_session_id[..8]))
+            let base = if !bundle.cwd.as_os_str().is_empty() && bundle.cwd.is_dir() {
+                bundle.cwd.as_path()
+            } else {
+                Path::new(".")
+            };
+            crate::fork::try_exclude_jaunt_in_repo(base);
+            let short: String = new_session_id.chars().take(8).collect();
+            base.join(format!(".jaunt/handoff-{}.md", short))
         }
     };
 
@@ -107,7 +120,10 @@ pub fn write_markdown(
         session_id: new_session_id.to_string(),
         output_path: out_path,
         bytes_written: md.len(),
-        resume_command: format!("cat '{}'  # paste into any coding agent", out_str),
+        resume_command: format!(
+            "cat {}  # paste into any coding agent",
+            crate::parsers::shell_quote(&out_str)
+        ),
         launch_binary: None,
         launch_args: Vec::new(),
         binary_installed: true,
@@ -143,8 +159,14 @@ pub fn write_json(
     let out_path = match out_override {
         Some(p) => p.to_path_buf(),
         None => {
-            crate::fork::try_exclude_jaunt_in_repo(Path::new("."));
-            PathBuf::from(format!(".jaunt/bundle-{}.json", &new_session_id[..8]))
+            let base = if !bundle.cwd.as_os_str().is_empty() && bundle.cwd.is_dir() {
+                bundle.cwd.as_path()
+            } else {
+                Path::new(".")
+            };
+            crate::fork::try_exclude_jaunt_in_repo(base);
+            let short: String = new_session_id.chars().take(8).collect();
+            base.join(format!(".jaunt/bundle-{}.json", short))
         }
     };
 
@@ -164,7 +186,10 @@ pub fn write_json(
         session_id: new_session_id.to_string(),
         output_path: out_path,
         bytes_written: bytes.len(),
-        resume_command: format!("jaunt to <target> --from '{}'", out_str),
+        resume_command: format!(
+            "jaunt to <target> --from {}",
+            crate::parsers::shell_quote(&out_str)
+        ),
         launch_binary: None,
         launch_args: Vec::new(),
         binary_installed: true,

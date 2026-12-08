@@ -15,29 +15,26 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
     // `diff HEAD --stat=100 --patch --no-color --unified=3` concurrently!
     // Cuts 7 sequential subprocesses (~32ms) down to 1 parallel batch (~6ms).
     let (root_res, status_res, diff_res) = std::thread::scope(|s| {
-        let h_root = s.spawn(|| {
-            Command::new("git")
-                .args(["rev-parse", "--show-toplevel"])
-                .current_dir(dir)
-                .output()
-        });
+        let h_root = s.spawn(|| git_cmd(dir).args(["rev-parse", "--show-toplevel"]).output());
         let h_status = s.spawn(|| {
-            Command::new("git")
+            git_cmd(dir)
                 .args(["status", "--porcelain=v2", "--branch", "-uall"])
-                .current_dir(dir)
                 .output()
         });
         let h_diff = s.spawn(|| {
-            Command::new("git")
+            git_cmd(dir)
                 .args([
                     "diff",
                     "HEAD",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
                     "--stat=100",
                     "--patch",
                     "--no-color",
                     "--unified=3",
                 ])
-                .current_dir(dir)
                 .output()
         });
         (h_root.join().ok(), h_status.join().ok(), h_diff.join().ok())
@@ -185,10 +182,28 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
     }))
 }
 
+/// Build a `git` command hardened against user diff/color config overrides.
+pub(crate) fn git_cmd(repo: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "-c",
+        "diff.external=",
+        "-c",
+        "diff.noprefix=false",
+        "-c",
+        "diff.mnemonicPrefix=false",
+        "-c",
+        "color.diff=false",
+        "-c",
+        "core.quotepath=false",
+    ])
+    .current_dir(repo);
+    cmd
+}
+
 pub fn git_stdout(repo: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
+    let out = git_cmd(repo)
         .args(args)
-        .current_dir(repo)
         .output()
         .with_context(|| format!("failed to run git {:?}", args))?;
     if !out.status.success() {
@@ -199,9 +214,8 @@ pub fn git_stdout(repo: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub fn git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("git")
+    let out = git_cmd(repo)
         .args(args)
-        .current_dir(repo)
         .output()
         .with_context(|| format!("failed to run git {:?}", args))?;
     if !out.status.success() {
