@@ -1,0 +1,16 @@
+{
+ "cases": 40000,
+ "parse_attempts": 240000,
+ "parse_ok": 195724,
+ "parse_err": 44276,
+ "over_budget": 0,
+ "orphan_results": 0,
+ "dangling_calls_not_last": 15,
+ "emit_err": 0,
+ "reparse_err": 0,
+ "reparse_ok": 167690,
+ "nondeterministic": 0,
+ "determinism_checks": 9800,
+ "panics": 0,
+ "seconds": 154.930011959
+}

@@ -137,7 +137,7 @@ pub fn print_inspect(bundle: &RelayBundle, projected_compacted_tokens: Option<(u
     }
 
     println!();
-    println!("  CRITICAL STATE DETECTED (100% preserved on teleport)");
+    println!("  KEY STATE FOUND (written into the handoff header)");
     println!(
         "  files read: {} (deduped)  |  modified: {}  |  failing cmds: {}  |  decisions: {}  |  open TODOs: {}",
         bundle.state.files_read.len(),
@@ -156,7 +156,7 @@ pub fn print_inspect(bundle: &RelayBundle, projected_compacted_tokens: Option<(u
     if let Some((compacted_tok, red_pct, budget)) = projected_compacted_tokens {
         println!();
         let line = format!(
-            "  PROJECTED TELEPORT (@ --budget {}): {} -> {} tokens (-{:.1}% bloat stripped)",
+            "  PROJECTED HANDOFF (@ --budget {}): {} -> {} tokens (-{:.1}% bloat stripped)",
             fmt_num(budget),
             fmt_num(bundle.stats.total),
             fmt_num(compacted_tok),
@@ -175,14 +175,14 @@ pub fn print_teleport_result(bundle: &RelayBundle, emit: &EmitResult, elapsed_ms
     if color {
         println!(
             "{}  {} -> {}  ({}ms)",
-            "RELAY TELEPORT".bold().green(),
+            "RELAY HANDOFF".bold().green(),
             bundle.source_harness.display_name().bold(),
             emit.target.bold().cyan(),
             elapsed_ms
         );
     } else {
         println!(
-            "RELAY TELEPORT  {} -> {}  ({}ms)",
+            "RELAY HANDOFF  {} -> {}  ({}ms)",
             bundle.source_harness.display_name(),
             emit.target,
             elapsed_ms
@@ -508,7 +508,7 @@ pub fn print_watch_tick(bundle: &RelayBundle, warn_tokens: usize, projected_redu
         "healthy"
     };
     println!(
-        "[{}] {} | {} turns | {} tok (tool outputs {:.0}%) | est. -{:.0}% on teleport | {}",
+        "[{}] {} | {} turns | {} tok (tool outputs {:.0}%) | est. -{:.0}% after relay | {}",
         chrono::Local::now().format("%H:%M:%S"),
         bundle.source_harness.slug(),
         bundle.turns.len(),

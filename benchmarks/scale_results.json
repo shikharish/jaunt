@@ -1,0 +1,34 @@
+[
+ {
+  "size_mb": 100,
+  "median_s": 0.16,
+  "peak_rss_mb": 262,
+  "orig_tokens": 32094121,
+  "compacted_tokens": 11011,
+  "facts": "7/7"
+ },
+ {
+  "size_mb": 250,
+  "median_s": 0.52,
+  "peak_rss_mb": 642,
+  "orig_tokens": 80315107,
+  "compacted_tokens": 11012,
+  "facts": "7/7"
+ },
+ {
+  "size_mb": 500,
+  "median_s": 0.75,
+  "peak_rss_mb": 1272,
+  "orig_tokens": 160677816,
+  "compacted_tokens": 11031,
+  "facts": "7/7"
+ },
+ {
+  "size_mb": 1000,
+  "median_s": 1.47,
+  "peak_rss_mb": 2534,
+  "orig_tokens": 321397505,
+  "compacted_tokens": 11031,
+  "facts": "7/7"
+ }
+]

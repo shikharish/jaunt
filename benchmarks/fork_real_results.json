@@ -1,0 +1,445 @@
+{
+ "generated_at": "2026-12-08T17:07:07+0530",
+ "results": [
+  {
+   "task": "tomli",
+   "fork_seconds": 0.55,
+   "dirty_carried_bytes": 2902,
+   "slot_exit": {
+    "pi (sonnet, native session)": 0,
+    "codex slot (opus, handoff)": 0
+   },
+   "race_seconds": 21.3,
+   "compare": {
+    "applied": null,
+    "compare": {
+     "fork_id": "20261208-113512-f7d961",
+     "reason": "both passed tests; pi has a tighter diff (73 vs 74 lines)",
+     "recommended_winner": "pi",
+     "repo_root": "/Users/shikhar/work/relay/.agent-notes/fork_real2/tomli/primary",
+     "slot_a": {
+      "branch": "relay/20261208-113512-f7d961/pi",
+      "file_stats": [
+       {
+        "added": 2,
+        "changed_since_checkpoint": true,
+        "deleted": 2,
+        "is_binary": false,
+        "path": "src/tomli/__init__.py"
+       },
+       {
+        "added": 18,
+        "changed_since_checkpoint": true,
+        "deleted": 3,
+        "is_binary": false,
+        "path": "src/tomli/_parser.py"
+       },
+       {
+        "added": 48,
+        "changed_since_checkpoint": true,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "tests/test_error.py"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "src/tomli/__init__.py",
+       "src/tomli/_parser.py",
+       "tests/test_error.py"
+      ],
+      "harness": "pi",
+      "label": "pi",
+      "lines_added": 68,
+      "lines_deleted": 5,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/tomli/hidden.sh",
+       "duration_ms": 279,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 3,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/tomli/primary/.relay/worktrees/20261208-113512-f7d961/pi"
+     },
+     "slot_b": {
+      "branch": "relay/20261208-113512-f7d961/codex",
+      "file_stats": [
+       {
+        "added": 2,
+        "changed_since_checkpoint": true,
+        "deleted": 2,
+        "is_binary": false,
+        "path": "src/tomli/__init__.py"
+       },
+       {
+        "added": 18,
+        "changed_since_checkpoint": true,
+        "deleted": 3,
+        "is_binary": false,
+        "path": "src/tomli/_parser.py"
+       },
+       {
+        "added": 49,
+        "changed_since_checkpoint": true,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "tests/test_error.py"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "src/tomli/__init__.py",
+       "src/tomli/_parser.py",
+       "tests/test_error.py"
+      ],
+      "harness": "codex",
+      "label": "codex",
+      "lines_added": 69,
+      "lines_deleted": 5,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/tomli/hidden.sh",
+       "duration_ms": 280,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 3,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/tomli/primary/.relay/worktrees/20261208-113512-f7d961/codex"
+     }
+    }
+   },
+   "hidden_pass_by_slot": {
+    "pi": true,
+    "codex": true
+   },
+   "compare_reason": "both passed tests; pi has a tighter diff (73 vs 74 lines)",
+   "recommended": "pi",
+   "recommended_is_a_passing_slot": true,
+   "tie": false,
+   "apply_exit": 0,
+   "primary_hidden_pass_after_apply": true,
+   "leftover_worktrees": 0,
+   "leftover_relay_branches": 0
+  },
+  {
+   "task": "simplejson",
+   "fork_seconds": 0.35,
+   "dirty_carried_bytes": 5832,
+   "slot_exit": {
+    "pi (sonnet, native session)": 0,
+    "codex slot (opus, handoff)": 0
+   },
+   "race_seconds": 12.4,
+   "compare": {
+    "applied": null,
+    "compare": {
+     "fork_id": "20261208-113511-428a63",
+     "reason": "tie: both passed tests with equal diff size",
+     "recommended_winner": null,
+     "repo_root": "/Users/shikhar/work/relay/.agent-notes/fork_real2/simplejson/primary",
+     "slot_a": {
+      "branch": "relay/20261208-113511-428a63/pi",
+      "file_stats": [
+       {
+        "added": 13,
+        "changed_since_checkpoint": false,
+        "deleted": 4,
+        "is_binary": false,
+        "path": "simplejson/__init__.py"
+       },
+       {
+        "added": 7,
+        "changed_since_checkpoint": false,
+        "deleted": 2,
+        "is_binary": false,
+        "path": "simplejson/decoder.py"
+       },
+       {
+        "added": 18,
+        "changed_since_checkpoint": true,
+        "deleted": 5,
+        "is_binary": false,
+        "path": "simplejson/scanner.py"
+       },
+       {
+        "added": 62,
+        "changed_since_checkpoint": false,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "simplejson/tests/test_depth_limit.py"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "simplejson/scanner.py"
+      ],
+      "harness": "pi",
+      "label": "pi",
+      "lines_added": 100,
+      "lines_deleted": 11,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/simplejson/hidden.sh",
+       "duration_ms": 307,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 4,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/simplejson/primary/.relay/worktrees/20261208-113511-428a63/pi"
+     },
+     "slot_b": {
+      "branch": "relay/20261208-113511-428a63/codex",
+      "file_stats": [
+       {
+        "added": 13,
+        "changed_since_checkpoint": false,
+        "deleted": 4,
+        "is_binary": false,
+        "path": "simplejson/__init__.py"
+       },
+       {
+        "added": 7,
+        "changed_since_checkpoint": false,
+        "deleted": 2,
+        "is_binary": false,
+        "path": "simplejson/decoder.py"
+       },
+       {
+        "added": 18,
+        "changed_since_checkpoint": true,
+        "deleted": 5,
+        "is_binary": false,
+        "path": "simplejson/scanner.py"
+       },
+       {
+        "added": 62,
+        "changed_since_checkpoint": false,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "simplejson/tests/test_depth_limit.py"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "simplejson/scanner.py"
+      ],
+      "harness": "codex",
+      "label": "codex",
+      "lines_added": 100,
+      "lines_deleted": 11,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/simplejson/hidden.sh",
+       "duration_ms": 312,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 4,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/simplejson/primary/.relay/worktrees/20261208-113511-428a63/codex"
+     }
+    }
+   },
+   "hidden_pass_by_slot": {
+    "pi": true,
+    "codex": true
+   },
+   "compare_reason": "tie: both passed tests with equal diff size",
+   "recommended": null,
+   "recommended_is_a_passing_slot": false,
+   "tie": true,
+   "applied_on_tie": "pi",
+   "apply_exit": 0,
+   "primary_hidden_pass_after_apply": true,
+   "leftover_worktrees": 0,
+   "leftover_relay_branches": 0
+  },
+  {
+   "task": "termcolor",
+   "fork_seconds": 0.2,
+   "dirty_carried_bytes": 3831,
+   "slot_exit": {
+    "pi (sonnet, native session)": 0,
+    "codex slot (opus, handoff)": 0
+   },
+   "race_seconds": 26.9,
+   "compare": {
+    "applied": null,
+    "compare": {
+     "fork_id": "20261208-113511-aa7fc9",
+     "reason": "both passed tests; codex has a tighter diff (164 vs 166 lines)",
+     "recommended_winner": "codex",
+     "repo_root": "/Users/shikhar/work/relay/.agent-notes/fork_real2/termcolor/primary",
+     "slot_a": {
+      "branch": "relay/20261208-113511-aa7fc9/pi",
+      "file_stats": [
+       {
+        "added": 166,
+        "changed_since_checkpoint": true,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "src/lib.rs"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "src/lib.rs"
+      ],
+      "harness": "pi",
+      "label": "pi",
+      "lines_added": 166,
+      "lines_deleted": 0,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/termcolor/hidden.sh",
+       "duration_ms": 6488,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 1,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/termcolor/primary/.relay/worktrees/20261208-113511-aa7fc9/pi"
+     },
+     "slot_b": {
+      "branch": "relay/20261208-113511-aa7fc9/codex",
+      "file_stats": [
+       {
+        "added": 164,
+        "changed_since_checkpoint": true,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "src/lib.rs"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "src/lib.rs"
+      ],
+      "harness": "codex",
+      "label": "codex",
+      "lines_added": 164,
+      "lines_deleted": 0,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/termcolor/hidden.sh",
+       "duration_ms": 5777,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 1,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/termcolor/primary/.relay/worktrees/20261208-113511-aa7fc9/codex"
+     }
+    }
+   },
+   "hidden_pass_by_slot": {
+    "pi": true,
+    "codex": true
+   },
+   "compare_reason": "both passed tests; codex has a tighter diff (164 vs 166 lines)",
+   "recommended": "codex",
+   "recommended_is_a_passing_slot": true,
+   "tie": false,
+   "apply_exit": 0,
+   "primary_hidden_pass_after_apply": true,
+   "leftover_worktrees": 0,
+   "leftover_relay_branches": 0
+  },
+  {
+   "task": "itoa",
+   "fork_seconds": 0.19,
+   "dirty_carried_bytes": 4067,
+   "slot_exit": {
+    "pi (sonnet, native session)": 0,
+    "codex slot (opus, handoff)": 0
+   },
+   "race_seconds": 72.2,
+   "compare": {
+    "applied": null,
+    "compare": {
+     "fork_id": "20261208-113512-c7e021",
+     "reason": "tie: both passed tests with equal diff size",
+     "recommended_winner": null,
+     "repo_root": "/Users/shikhar/work/relay/.agent-notes/fork_real2/itoa/primary",
+     "slot_a": {
+      "branch": "relay/20261208-113512-c7e021/pi",
+      "file_stats": [
+       {
+        "added": 109,
+        "changed_since_checkpoint": true,
+        "deleted": 2,
+        "is_binary": false,
+        "path": "src/lib.rs"
+       },
+       {
+        "added": 52,
+        "changed_since_checkpoint": true,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "tests/test.rs"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "src/lib.rs",
+       "tests/test.rs"
+      ],
+      "harness": "pi",
+      "label": "pi",
+      "lines_added": 161,
+      "lines_deleted": 2,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/itoa/hidden.sh",
+       "duration_ms": 15987,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 2,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/itoa/primary/.relay/worktrees/20261208-113512-c7e021/pi"
+     },
+     "slot_b": {
+      "branch": "relay/20261208-113512-c7e021/codex",
+      "file_stats": [
+       {
+        "added": 109,
+        "changed_since_checkpoint": true,
+        "deleted": 2,
+        "is_binary": false,
+        "path": "src/lib.rs"
+       },
+       {
+        "added": 52,
+        "changed_since_checkpoint": true,
+        "deleted": 0,
+        "is_binary": false,
+        "path": "tests/test.rs"
+       }
+      ],
+      "files_touched_since_checkpoint": [
+       "src/lib.rs",
+       "tests/test.rs"
+      ],
+      "harness": "codex",
+      "label": "codex",
+      "lines_added": 161,
+      "lines_deleted": 2,
+      "test_result": {
+       "command": "bash /Users/shikhar/work/relay/.agent-notes/fork_real2/itoa/hidden.sh",
+       "duration_ms": 15637,
+       "exit_code": 0,
+       "output_tail": "hidden tests: all 3 parts pass",
+       "passed": true
+      },
+      "total_files_changed_vs_head": 2,
+      "worktree_path": "/Users/shikhar/work/relay/.agent-notes/fork_real2/itoa/primary/.relay/worktrees/20261208-113512-c7e021/codex"
+     }
+    }
+   },
+   "hidden_pass_by_slot": {
+    "pi": true,
+    "codex": true
+   },
+   "compare_reason": "tie: both passed tests with equal diff size",
+   "recommended": null,
+   "recommended_is_a_passing_slot": false,
+   "tie": true,
+   "applied_on_tie": "pi",
+   "apply_exit": 0,
+   "primary_hidden_pass_after_apply": true,
+   "leftover_worktrees": 0,
+   "leftover_relay_branches": 0
+  }
+ ]
+}

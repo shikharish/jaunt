@@ -19,7 +19,7 @@ use std::time::Instant;
 #[command(
     name = "relay",
     version,
-    about = "Lossless local session teleportation & parallel model racing across Claude Code, Codex, Pi, OpenCode, and Antigravity.",
+    about = "Move a coding-agent session between Claude Code, Codex, Pi, OpenCode and Antigravity, cut down to a token budget, and race two agents on the same uncommitted work.",
     long_about = None
 )]
 pub struct Cli {
@@ -29,7 +29,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Compact and teleport the active (or specified) session into a target harness format.
+    /// Cut the current (or given) session down to a token budget and write it in another tool's format.
     To {
         /// Target format: claude, codex, pi, opencode, agy, markdown, json
         target: ExportTarget,
@@ -62,7 +62,7 @@ pub enum Commands {
         #[arg(long)]
         dry_run: bool,
 
-        /// Launch the target harness CLI immediately after teleporting (falls back gracefully if missing)
+        /// Launch the target tool right after writing the session (skipped if it is not installed)
         #[arg(long)]
         launch: bool,
 
@@ -156,7 +156,7 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Inspect token breakdown and bloat sources of a session before teleporting.
+    /// Show where a session's tokens go.
     #[command(alias = "stats")]
     Inspect {
         /// Session file path (auto-discovers active repo session if omitted)
@@ -200,7 +200,7 @@ pub enum Commands {
         #[arg(long, default_value_t = 80_000)]
         warn_tokens: usize,
 
-        /// Target teleport budget used for projected savings
+        /// Token budget used for the projected size
         #[arg(long, short = 'b', default_value_t = 12_000)]
         budget: usize,
 
@@ -611,11 +611,23 @@ fn resolve_session_path(
         return Ok(p);
     }
     let sessions = discover_sessions(repo_dir, None, roots, 10);
-    if let Some(best) = sessions.iter().find(|s| s.matches_repo).or_else(|| sessions.first()) {
+    // Only a session that belongs to this repo is picked automatically: silently taking another
+    // project's newest session would hand that project's conversation to an agent working here.
+    if let Some(best) = sessions.iter().find(|s| s.matches_repo) {
         return Ok(best.path.clone());
     }
+    if let Some(other) = sessions.first() {
+        bail!(
+            "no coding-agent session found for '{}'. The newest session on this machine belongs to '{}' ({}); \
+             pass `--from {}` to use it, or run `relay list --all`",
+            repo_dir.display(),
+            other.cwd.as_ref().map(|c| c.display().to_string()).unwrap_or_else(|| "an unknown folder".into()),
+            other.harness.display_name(),
+            other.path.display()
+        )
+    }
     bail!(
-        "no active coding-agent session found for '{}'; pass `--from <session-file>` or run `relay list --all`",
+        "no coding-agent session found for '{}'; pass `--from <session-file>` or run `relay list --all`",
         repo_dir.display()
     )
 }

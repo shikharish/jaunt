@@ -1,0 +1,63 @@
+{
+  "chain": [
+    "claude_code",
+    "codex",
+    "pi",
+    "opencode",
+    "agy",
+    "claude_code"
+  ],
+  "chain_completed": 390,
+  "chain_failures": [],
+  "dangling_tool_calls_not_at_end": 0,
+  "edited_files_total": 913,
+  "failing_error_lines_total": 189,
+  "goal_sessions": 381,
+  "hop_edited_files_kept": [
+    865,
+    865,
+    865,
+    865,
+    865,
+    865
+  ],
+  "hop_error_lines_kept": [
+    189,
+    177,
+    177,
+    177,
+    177,
+    177
+  ],
+  "hop_goal_kept": [
+    381,
+    381,
+    381,
+    381,
+    380,
+    380
+  ],
+  "hop_median_tokens": [
+    4371,
+    4432,
+    4436,
+    4419,
+    4422,
+    4434
+  ],
+  "hop_over_budget": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "orphan_tool_results_after_compaction": 0,
+  "panic_examples": [],
+  "panics": {},
+  "parsed": 390,
+  "seconds": 6.9694980829999995,
+  "sessions": 390,
+  "single_hop_failures_by_target": {}
+}

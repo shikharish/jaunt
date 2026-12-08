@@ -102,9 +102,12 @@ def rpc_agent(repo, session_dir, prompts, abort_after_last=None, timeout=1200, l
             except json.JSONDecodeError:
                 continue
             t = rec.get("type")
+            if t == "agent_start" and last and abort_after_last == 0 and not aborted:
+                send({"type": "abort"})  # cut 0: stopped the moment the last request arrived
+                aborted = True
             if t == "tool_execution_end":
                 calls += 1
-                if last and abort_after_last and calls >= abort_after_last and not aborted:
+                if last and abort_after_last is not None and abort_after_last > 0 and calls >= abort_after_last and not aborted:
                     send({"type": "abort"})
                     aborted = True
             elif t == "agent_settled":

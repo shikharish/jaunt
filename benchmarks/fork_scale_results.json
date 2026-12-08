@@ -1,0 +1,9 @@
+{
+ "repo": "golang/go (shallow)",
+ "tracked_files": 16683,
+ "dirty": "200 modified (100 staged), 50 untracked, 1 binary",
+ "relay_fork_median_s": 4.78,
+ "manual_git_median_s": 6.08,
+ "worktrees_match_primary": "3/3",
+ "note": "relay also writes two native agent sessions; manual baseline does not"
+}
