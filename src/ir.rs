@@ -152,8 +152,8 @@ impl ToolKind {
         let lower = tool_name.trim().to_ascii_lowercase();
         let name = lower.rsplit(':').next().unwrap_or(&lower);
         match name {
-            "read" | "read_file" | "view_file" | "view_code_item" | "view_file_outline"
-            | "cat" | "open_file" | "file_read" => ToolKind::ReadFile,
+            "read" | "read_file" | "view_file" | "view_code_item" | "view_file_outline" | "cat"
+            | "open_file" | "file_read" => ToolKind::ReadFile,
             "edit"
             | "edit_file"
             | "write"
@@ -170,27 +170,10 @@ impl ToolKind {
             | "notebookedit"
             | "create_file"
             | "file_write" => ToolKind::EditFile,
-            "bash"
-            | "shell"
-            | "run_command"
-            | "exec_command"
-            | "execute"
-            | "terminal"
-            | "sh"
-            | "command"
-            | "run_shell_command"
-            | "container_exec" => ToolKind::Shell,
-            "grep"
-            | "glob"
-            | "grep_search"
-            | "find_by_name"
-            | "find"
-            | "ls"
-            | "list_dir"
-            | "ripgrep"
-            | "search"
-            | "search_files"
-            | "codebase_search" => ToolKind::Search,
+            "bash" | "shell" | "run_command" | "exec_command" | "execute" | "terminal" | "sh"
+            | "command" | "run_shell_command" | "container_exec" => ToolKind::Shell,
+            "grep" | "glob" | "grep_search" | "find_by_name" | "find" | "ls" | "list_dir"
+            | "ripgrep" | "search" | "search_files" | "codebase_search" => ToolKind::Search,
             "webfetch" | "websearch" | "web_fetch" | "web_search" | "search_web"
             | "read_url_content" => ToolKind::Web,
             _ => {
@@ -508,12 +491,7 @@ impl RelayBundle {
                 let tok = estimate_tokens(th);
                 stats.thinking += tok;
                 if tok >= 200 {
-                    bloat.push((
-                        turn.index,
-                        "thinking",
-                        preview_label(th, 48),
-                        tok,
-                    ));
+                    bloat.push((turn.index, "thinking", preview_label(th, 48), tok));
                 }
             }
 
@@ -615,11 +593,9 @@ pub fn estimate_json_tokens(val: &serde_json::Value) -> usize {
     match val {
         serde_json::Value::Null => 1,
         serde_json::Value::Bool(_) => 1,
-        serde_json::Value::Number(n) => (n.to_string().len() + 3) / 4 + 1,
+        serde_json::Value::Number(n) => n.to_string().len().div_ceil(4) + 1,
         serde_json::Value::String(s) => estimate_tokens(s) + 1,
-        serde_json::Value::Array(arr) => {
-            1 + arr.iter().map(estimate_json_tokens).sum::<usize>()
-        }
+        serde_json::Value::Array(arr) => 1 + arr.iter().map(estimate_json_tokens).sum::<usize>(),
         serde_json::Value::Object(map) => {
             1 + map
                 .iter()
@@ -676,13 +652,19 @@ mod tests {
     #[test]
     fn harness_aliases_parse_cleanly() {
         assert_eq!("claude".parse::<Harness>().unwrap(), Harness::ClaudeCode);
-        assert_eq!("claude-code".parse::<Harness>().unwrap(), Harness::ClaudeCode);
+        assert_eq!(
+            "claude-code".parse::<Harness>().unwrap(),
+            Harness::ClaudeCode
+        );
         assert_eq!("cc".parse::<Harness>().unwrap(), Harness::ClaudeCode);
         assert_eq!("codex".parse::<Harness>().unwrap(), Harness::Codex);
         assert_eq!("pi".parse::<Harness>().unwrap(), Harness::Pi);
         assert_eq!("opencode".parse::<Harness>().unwrap(), Harness::OpenCode);
         assert_eq!("agy".parse::<Harness>().unwrap(), Harness::Antigravity);
-        assert_eq!("antigravity".parse::<Harness>().unwrap(), Harness::Antigravity);
+        assert_eq!(
+            "antigravity".parse::<Harness>().unwrap(),
+            Harness::Antigravity
+        );
         assert!("unknown-tool".parse::<Harness>().is_err());
     }
 
@@ -693,7 +675,10 @@ mod tests {
         assert_eq!(ToolKind::classify("view_file"), ToolKind::ReadFile);
         assert_eq!(ToolKind::classify("Edit"), ToolKind::EditFile);
         assert_eq!(ToolKind::classify("apply_patch"), ToolKind::EditFile);
-        assert_eq!(ToolKind::classify("replace_file_content"), ToolKind::EditFile);
+        assert_eq!(
+            ToolKind::classify("replace_file_content"),
+            ToolKind::EditFile
+        );
         assert_eq!(ToolKind::classify("Bash"), ToolKind::Shell);
         assert_eq!(ToolKind::classify("run_command"), ToolKind::Shell);
         assert_eq!(ToolKind::classify("Grep"), ToolKind::Search);

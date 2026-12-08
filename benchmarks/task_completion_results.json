@@ -1,0 +1,309 @@
+{
+ "cut1": {
+  "all 10 tasks": {
+   "latest": {
+    "n": 20,
+    "all3_pct": 80.0,
+    "ci95": [
+     60,
+     95
+    ],
+    "parts_pct": 93.3,
+    "mean_tokens": 76097,
+    "mean_cost_usd": 0.052,
+    "mean_secs": 20.1,
+    "median_context_tokens": 0
+   },
+   "user_msgs": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 48983,
+    "mean_cost_usd": 0.048,
+    "mean_secs": 19.3,
+    "median_context_tokens": 0
+   },
+   "tail": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 48563,
+    "mean_cost_usd": 0.051,
+    "mean_secs": 17.2,
+    "median_context_tokens": 2604
+   },
+   "summary": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 42548,
+    "mean_cost_usd": 0.045,
+    "mean_secs": 21.1,
+    "median_context_tokens": 929
+   },
+   "relay": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 48490,
+    "mean_cost_usd": 0.059,
+    "mean_secs": 26.3,
+    "median_context_tokens": 3930
+   },
+   "full": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 48852,
+    "mean_cost_usd": 0.047,
+    "mean_secs": 22.8,
+    "median_context_tokens": 0
+   },
+   "full_continue": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 47439,
+    "mean_cost_usd": 0.047,
+    "mean_secs": 22.3,
+    "median_context_tokens": 0
+   }
+  },
+  "4 tasks unfinished at the cut": {
+   "latest": {
+    "n": 8,
+    "all3_pct": 50.0,
+    "ci95": [
+     12,
+     88
+    ],
+    "parts_pct": 83.3,
+    "mean_tokens": 79742,
+    "mean_cost_usd": 0.056,
+    "mean_secs": 14.4,
+    "median_context_tokens": 0
+   },
+   "user_msgs": {
+    "n": 8,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 63098,
+    "mean_cost_usd": 0.061,
+    "mean_secs": 21.3,
+    "median_context_tokens": 0
+   },
+   "tail": {
+    "n": 8,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 56984,
+    "mean_cost_usd": 0.061,
+    "mean_secs": 17.4,
+    "median_context_tokens": 2715
+   },
+   "summary": {
+    "n": 8,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 50468,
+    "mean_cost_usd": 0.054,
+    "mean_secs": 20.7,
+    "median_context_tokens": 1254
+   },
+   "relay": {
+    "n": 8,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 67056,
+    "mean_cost_usd": 0.077,
+    "mean_secs": 31.6,
+    "median_context_tokens": 3939
+   },
+   "full": {
+    "n": 8,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 65734,
+    "mean_cost_usd": 0.06,
+    "mean_secs": 25.9,
+    "median_context_tokens": 0
+   },
+   "full_continue": {
+    "n": 8,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 62710,
+    "mean_cost_usd": 0.06,
+    "mean_secs": 26.1,
+    "median_context_tokens": 0
+   }
+  }
+ },
+ "cut0": {
+  "all 10 tasks": {
+   "latest": {
+    "n": 20,
+    "all3_pct": 45.0,
+    "ci95": [
+     25,
+     65
+    ],
+    "parts_pct": 81.7,
+    "mean_tokens": 65320,
+    "mean_cost_usd": 0.053,
+    "mean_secs": 24.4,
+    "median_context_tokens": 0
+   },
+   "user_msgs": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 55632,
+    "mean_cost_usd": 0.054,
+    "mean_secs": 26.4,
+    "median_context_tokens": 0
+   },
+   "tail": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 55709,
+    "mean_cost_usd": 0.055,
+    "mean_secs": 25.9,
+    "median_context_tokens": 1924
+   },
+   "summary": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 58453,
+    "mean_cost_usd": 0.056,
+    "mean_secs": 25.8,
+    "median_context_tokens": 1019
+   },
+   "relay": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 57841,
+    "mean_cost_usd": 0.062,
+    "mean_secs": 27.6,
+    "median_context_tokens": 3871
+   },
+   "full": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 94296,
+    "mean_cost_usd": 0.059,
+    "mean_secs": 23.9,
+    "median_context_tokens": 0
+   },
+   "full_continue": {
+    "n": 20,
+    "all3_pct": 100.0,
+    "ci95": [
+     100,
+     100
+    ],
+    "parts_pct": 100.0,
+    "mean_tokens": 84373,
+    "mean_cost_usd": 0.057,
+    "mean_secs": 23.1,
+    "median_context_tokens": 0
+   }
+  }
+ },
+ "note": "cut1 = agent stopped after its first tool call on message 3; cut0 = stopped the moment message 3 arrived",
+ "tight_budget_1500_first_call_stop": {
+  "tail": {
+   "n": 20,
+   "all3": 20,
+   "parts_pct": 100.0,
+   "median_context_tokens": 1500,
+   "mean_tokens": 68143
+  },
+  "relay": {
+   "n": 20,
+   "all3": 20,
+   "parts_pct": 100.0,
+   "median_context_tokens": 1471,
+   "mean_tokens": 50139
+  },
+  "summary": {
+   "n": 20,
+   "all3": 20,
+   "parts_pct": 100.0,
+   "median_context_tokens": 1046,
+   "mean_tokens": 44474
+  }
+ }
+}

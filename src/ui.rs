@@ -17,7 +17,7 @@ pub fn fmt_num(n: usize) -> String {
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, &b) in bytes.iter().enumerate() {
-        if i > 0 && (bytes.len() - i) % 3 == 0 {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(b as char);
@@ -35,7 +35,10 @@ pub fn fmt_bytes(b: u64) -> String {
     }
 }
 
-pub fn print_inspect(bundle: &RelayBundle, projected_compacted_tokens: Option<(usize, f64, usize)>) {
+pub fn print_inspect(
+    bundle: &RelayBundle,
+    projected_compacted_tokens: Option<(usize, f64, usize)>,
+) {
     let color = use_color();
     let total = bundle.stats.total.max(1);
 
@@ -217,9 +220,17 @@ pub fn print_teleport_result(bundle: &RelayBundle, emit: &EmitResult, elapsed_ms
         println!(
             "  stripped    {} {} | {} {} | {} {}",
             c.folded_tool_outputs,
-            plural(c.folded_tool_outputs, "folded tool output", "folded tool outputs"),
+            plural(
+                c.folded_tool_outputs,
+                "folded tool output",
+                "folded tool outputs"
+            ),
             c.stripped_thinking_blocks,
-            plural(c.stripped_thinking_blocks, "thinking block", "thinking blocks"),
+            plural(
+                c.stripped_thinking_blocks,
+                "thinking block",
+                "thinking blocks"
+            ),
             c.deduped_file_reads,
             plural(c.deduped_file_reads, "dup file read", "dup file reads")
         );
@@ -231,17 +242,21 @@ pub fn print_teleport_result(bundle: &RelayBundle, emit: &EmitResult, elapsed_ms
         emit.output_path.display(),
         fmt_bytes(emit.bytes_written as u64)
     );
-    if !emit.binary_installed {
-        if let Some(ref bin) = emit.launch_binary {
-            println!(
-                "  note        '{}' CLI not found on $PATH (native session file still written & ready)",
-                bin
-            );
-        }
+    if !emit.binary_installed
+        && let Some(ref bin) = emit.launch_binary
+    {
+        println!(
+            "  note        '{}' CLI not found on $PATH (native session file still written & ready)",
+            bin
+        );
     }
     println!();
     if color {
-        println!("  {} {}", "RESUME:".bold().cyan(), emit.resume_command.bold());
+        println!(
+            "  {} {}",
+            "RESUME:".bold().cyan(),
+            emit.resume_command.bold()
+        );
     } else {
         println!("  RESUME: {}", emit.resume_command);
     }
@@ -266,10 +281,17 @@ pub fn print_fork_manifest(m: &ForkManifest) {
             m.carried_staged_bytes,
             m.carried_unstaged_bytes,
             m.carried_untracked_files.len(),
-            plural(m.carried_untracked_files.len(), "untracked file", "untracked files")
+            plural(
+                m.carried_untracked_files.len(),
+                "untracked file",
+                "untracked files"
+            )
         )
     } else {
-        format!("clean checkout from HEAD {}", &m.base_head[..12.min(m.base_head.len())])
+        format!(
+            "clean checkout from HEAD {}",
+            &m.base_head[..12.min(m.base_head.len())]
+        )
     };
     println!("  state   {}", dirty_summary);
     println!();
@@ -393,10 +415,7 @@ pub fn print_compare_report(r: &CompareReport) {
         } else {
             println!("{}", line);
         }
-        println!(
-            "  APPLY: relay compare {} --apply {}",
-            r.fork_id, w
-        );
+        println!("  APPLY: relay compare {} --apply {}", r.fork_id, w);
     } else {
         println!("  SUMMARY: {}", r.reason);
     }
@@ -434,12 +453,14 @@ pub fn print_cleanup_report(c: &CleanupReport) {
 
 pub fn print_session_list(sessions: &[DiscoveredSession]) {
     if sessions.is_empty() {
-        println!("No local coding-agent sessions discovered. Pass --from <path> to use a specific session file.");
+        println!(
+            "No local coding-agent sessions discovered. Pass --from <path> to use a specific session file."
+        );
         return;
     }
     println!(
-        "  {:<5} {:<12} {:<10} {:<18} {}",
-        "REPO", "HARNESS", "SIZE", "SESSION ID", "PATH"
+        "  {:<5} {:<12} {:<10} {:<18} PATH",
+        "REPO", "HARNESS", "SIZE", "SESSION ID"
     );
     println!("  {}", "-".repeat(86));
     for s in sessions {
@@ -478,8 +499,8 @@ pub fn print_doctor(roots: &HarnessRoots) {
     println!("  git         {}", git_ver);
     println!();
     println!(
-        "  {:<18} {:<11} {:<10} {}",
-        "HARNESS", "CLI", "STORE", "SESSION DIRECTORY"
+        "  {:<18} {:<11} {:<10} SESSION DIRECTORY",
+        "HARNESS", "CLI", "STORE"
     );
     println!("  {}", "-".repeat(80));
     for h in Harness::ALL {

@@ -1,49 +1,49 @@
 {
-  "generated_at": "2026-12-08T15:56:37+0530",
+  "generated_at": "2026-12-08T17:33:24+0530",
   "machine": "darwin-arm64",
   "budget_tokens": 12000,
-  "sessions": 361,
+  "sessions": 407,
   "by_harness": {
-    "pi": 28,
-    "agy": 333,
+    "pi": 42,
+    "agy": 365,
     "claude": 0,
     "codex": 0
   },
   "parse_failures": 0,
-  "within_budget": "361/361",
-  "total_original_tokens": 8530020,
-  "total_compacted_tokens": 2029848,
-  "latency_ms_p50": 8.2,
-  "latency_ms_p95": 14.5,
-  "latency_ms_max": 24.1,
+  "within_budget": "407/407",
+  "total_original_tokens": 10536469,
+  "total_compacted_tokens": 2375295,
+  "latency_ms_p50": 8.0,
+  "latency_ms_p95": 14.4,
+  "latency_ms_max": 25.5,
   "buckets": [
     {
       "bucket": "<5k tokens",
-      "sessions": 129,
-      "median_original_tokens": 2563,
-      "median_compacted_tokens": 1298,
-      "median_reduction_pct": 8.1
+      "sessions": 152,
+      "median_original_tokens": 1526,
+      "median_compacted_tokens": 1457,
+      "median_reduction_pct": 2.5
     },
     {
       "bucket": "5k-15k",
-      "sessions": 125,
-      "median_original_tokens": 5887,
-      "median_compacted_tokens": 4360,
-      "median_reduction_pct": 28.5
+      "sessions": 137,
+      "median_original_tokens": 6208,
+      "median_compacted_tokens": 5075,
+      "median_reduction_pct": 19.3
     },
     {
       "bucket": "15k-100k",
-      "sessions": 92,
+      "sessions": 94,
       "median_original_tokens": 26092,
-      "median_compacted_tokens": 11860,
+      "median_compacted_tokens": 11853,
       "median_reduction_pct": 56.6
     },
     {
       "bucket": "100k+",
-      "sessions": 15,
-      "median_original_tokens": 223224,
-      "median_compacted_tokens": 11844,
-      "median_reduction_pct": 94.7
+      "sessions": 24,
+      "median_original_tokens": 185732,
+      "median_compacted_tokens": 11819,
+      "median_reduction_pct": 93.7
     }
   ]
 }

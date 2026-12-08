@@ -37,7 +37,11 @@ pub fn render_full_markdown(bundle: &RelayBundle) -> String {
                 } else {
                     crate::compact::one_line_clip(&hint, 400)
                 };
-                md.push_str(&format!("\n→ `{}`: `{}`\n", tc.name, shown.replace('`', "'")));
+                md.push_str(&format!(
+                    "\n→ `{}`: `{}`\n",
+                    tc.name,
+                    shown.replace('`', "'")
+                ));
             }
             for tr in &turn.tool_results {
                 let status = if tr.is_error { "ERROR" } else { "ok" };
@@ -63,11 +67,11 @@ pub fn write_markdown(
         None => PathBuf::from(format!(".relay/handoff-{}.md", &new_session_id[..8])),
     };
 
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
-        }
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
 
     let md = render_full_markdown(bundle);
@@ -98,11 +102,11 @@ pub fn write_json(
         None => PathBuf::from(format!(".relay/bundle-{}.json", &new_session_id[..8])),
     };
 
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
-        }
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
 
     let bytes = serde_json::to_vec_pretty(bundle)?;

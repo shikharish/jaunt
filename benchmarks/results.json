@@ -1,12 +1,12 @@
 {
   "fork_benchmark": {
-    "dirty_worktree_max_ms": 103.17,
-    "dirty_worktree_median_ms": 89.78,
-    "dirty_worktree_min_ms": 73.11,
+    "dirty_worktree_max_ms": 65.89,
+    "dirty_worktree_median_ms": 65.73,
+    "dirty_worktree_min_ms": 64.46,
     "runs": 5,
     "target_met": true
   },
-  "generated_at": "2026-12-08T10:26:53.079275+00:00",
+  "generated_at": "2026-12-08T12:03:23.539161+00:00",
   "machine": "macos-aarch64",
   "targets": {
     "10mb_pipeline_ms_max": 150.0,
@@ -17,9 +17,9 @@
   "transcript_benchmarks": [
     {
       "budget_tokens": 6000,
-      "cli_e2e_ms_median": 9.25,
-      "compact_ms_median": 5.93,
-      "compacted_tokens": 5951,
+      "cli_e2e_ms_median": 8.09,
+      "compact_ms_median": 5.23,
+      "compacted_tokens": 5926,
       "critical_state_retention": {
         "decisions": true,
         "dirty_git_diff": true,
@@ -30,21 +30,21 @@
         "passed": true,
         "score": "6/6"
       },
-      "emit_ms_median": 0.17,
+      "emit_ms_median": 0.16,
       "input_bytes": 140140,
       "original_tokens": 39572,
       "parse_ms_median": 0.11,
-      "pipeline_ms_median": 6.24,
-      "reduction_pct": 84.96,
+      "pipeline_ms_median": 5.51,
+      "reduction_pct": 85.02,
       "runs": 5,
-      "throughput_mb_per_sec": 21.42,
+      "throughput_mb_per_sec": 24.26,
       "workload": "120KB_midbug"
     },
     {
       "budget_tokens": 12000,
-      "cli_e2e_ms_median": 11.62,
-      "compact_ms_median": 6.59,
-      "compacted_tokens": 11700,
+      "cli_e2e_ms_median": 10.22,
+      "compact_ms_median": 5.46,
+      "compacted_tokens": 11711,
       "critical_state_retention": {
         "decisions": true,
         "dirty_git_diff": true,
@@ -55,21 +55,21 @@
         "passed": true,
         "score": "6/6"
       },
-      "emit_ms_median": 0.29,
+      "emit_ms_median": 0.28,
       "input_bytes": 1080393,
       "original_tokens": 307812,
-      "parse_ms_median": 0.84,
-      "pipeline_ms_median": 7.6,
+      "parse_ms_median": 0.67,
+      "pipeline_ms_median": 6.4,
       "reduction_pct": 96.2,
       "runs": 5,
-      "throughput_mb_per_sec": 135.57,
+      "throughput_mb_per_sec": 160.99,
       "workload": "1MB"
     },
     {
       "budget_tokens": 12000,
-      "cli_e2e_ms_median": 21.1,
-      "compact_ms_median": 9.8,
-      "compacted_tokens": 11284,
+      "cli_e2e_ms_median": 21.31,
+      "compact_ms_median": 9.68,
+      "compacted_tokens": 11295,
       "critical_state_retention": {
         "decisions": true,
         "dirty_git_diff": true,
@@ -83,18 +83,18 @@
       "emit_ms_median": 0.46,
       "input_bytes": 10519135,
       "original_tokens": 2999792,
-      "parse_ms_median": 3.16,
-      "pipeline_ms_median": 13.4,
+      "parse_ms_median": 3.06,
+      "pipeline_ms_median": 13.19,
       "reduction_pct": 99.62,
       "runs": 5,
-      "throughput_mb_per_sec": 748.64,
+      "throughput_mb_per_sec": 760.56,
       "workload": "10MB"
     },
     {
       "budget_tokens": 12000,
-      "cli_e2e_ms_median": 66.7,
-      "compact_ms_median": 23.97,
-      "compacted_tokens": 11284,
+      "cli_e2e_ms_median": 62.68,
+      "compact_ms_median": 24.45,
+      "compacted_tokens": 11295,
       "critical_state_retention": {
         "decisions": true,
         "dirty_git_diff": true,
@@ -108,11 +108,11 @@
       "emit_ms_median": 0.48,
       "input_bytes": 52445823,
       "original_tokens": 14955632,
-      "parse_ms_median": 13.19,
-      "pipeline_ms_median": 37.71,
+      "parse_ms_median": 13.16,
+      "pipeline_ms_median": 38.04,
       "reduction_pct": 99.92,
       "runs": 3,
-      "throughput_mb_per_sec": 1326.34,
+      "throughput_mb_per_sec": 1314.83,
       "workload": "50MB"
     }
   ]

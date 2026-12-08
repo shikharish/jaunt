@@ -17,8 +17,7 @@ use std::path::{Path, PathBuf};
 /// 2. OpenCode storage session JSON (`storage/session/<proj>/<ses_id>.json`) automatically joining
 ///    sibling `storage/message/<ses_id>/*.json` and `storage/part/<msg_id>/*.json` if present.
 pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
-    let val: Value =
-        serde_json::from_slice(bytes).context("invalid OpenCode session JSON")?;
+    let val: Value = serde_json::from_slice(bytes).context("invalid OpenCode session JSON")?;
 
     let default_id = source_path
         .and_then(|p| p.file_stem())
@@ -44,19 +43,21 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
         .and_then(|t| t.get("created"))
         .and_then(|v| v.as_i64())
     {
-        bundle.created_at = chrono::DateTime::from_timestamp_millis(created).map(|d| d.to_rfc3339());
+        bundle.created_at =
+            chrono::DateTime::from_timestamp_millis(created).map(|d| d.to_rfc3339());
     }
     if let Some(updated) = info
         .get("time")
         .and_then(|t| t.get("updated"))
         .and_then(|v| v.as_i64())
     {
-        bundle.updated_at = chrono::DateTime::from_timestamp_millis(updated).map(|d| d.to_rfc3339());
+        bundle.updated_at =
+            chrono::DateTime::from_timestamp_millis(updated).map(|d| d.to_rfc3339());
     }
-    if let Some(br) = info.get("gitBranch").and_then(|v| v.as_str()) {
-        if !br.is_empty() {
-            bundle.git_branch = Some(br.to_string());
-        }
+    if let Some(br) = info.get("gitBranch").and_then(|v| v.as_str())
+        && !br.is_empty()
+    {
+        bundle.git_branch = Some(br.to_string());
     }
 
     if let Some(messages) = val.get("messages").and_then(|v| v.as_array()) {
@@ -68,7 +69,11 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
         // <storage>/session/<project>/<session_id>.json
         // <storage>/message/<session_id>/<msg_id>.json
         // <storage>/part/<msg_id>/<part_id>.json
-        if let Some(storage_root) = path.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+        if let Some(storage_root) = path
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+        {
             let msg_dir = storage_root.join("message").join(&session_id);
             let part_root = storage_root.join("part");
             if msg_dir.is_dir() {
@@ -82,11 +87,10 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                 msg_files.sort();
                 for mf in msg_files {
                     let Ok(mb) = fs::read(&mf) else { continue };
-                    let Ok(msg_info) = serde_json::from_slice::<Value>(&mb) else { continue };
-                    let msg_id = msg_info
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let Ok(msg_info) = serde_json::from_slice::<Value>(&mb) else {
+                        continue;
+                    };
+                    let msg_id = msg_info.get("id").and_then(|v| v.as_str()).unwrap_or("");
                     let mut parts = Vec::new();
                     let pdir = part_root.join(msg_id);
                     if pdir.is_dir() {
@@ -99,10 +103,10 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                             .collect();
                         pfiles.sort();
                         for pf in pfiles {
-                            if let Ok(pb) = fs::read(&pf) {
-                                if let Ok(pv) = serde_json::from_slice::<Value>(&pb) {
-                                    parts.push(pv);
-                                }
+                            if let Ok(pb) = fs::read(&pf)
+                                && let Ok(pv) = serde_json::from_slice::<Value>(&pb)
+                            {
+                                parts.push(pv);
                             }
                         }
                     }
@@ -118,7 +122,10 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
 
 fn ingest_opencode_message(entry: &Value, bundle: &mut RelayBundle) {
     let info = entry.get("info").unwrap_or(entry);
-    let role_str = info.get("role").and_then(|v| v.as_str()).unwrap_or("assistant");
+    let role_str = info
+        .get("role")
+        .and_then(|v| v.as_str())
+        .unwrap_or("assistant");
     let role = match role_str {
         "user" => Role::User,
         "system" => Role::System,
@@ -141,20 +148,23 @@ fn ingest_opencode_message(entry: &Value, bundle: &mut RelayBundle) {
         .and_then(chrono::DateTime::from_timestamp_millis)
         .map(|d| d.to_rfc3339());
 
-    let usage = info.get("tokens").and_then(|v| v.as_object()).map(|t| TurnUsage {
-        input_tokens: t.get("input").and_then(|v| v.as_u64()).unwrap_or(0),
-        output_tokens: t.get("output").and_then(|v| v.as_u64()).unwrap_or(0),
-        cache_read_tokens: t
-            .get("cache")
-            .and_then(|c| c.get("read"))
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        cache_write_tokens: t
-            .get("cache")
-            .and_then(|c| c.get("write"))
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-    });
+    let usage = info
+        .get("tokens")
+        .and_then(|v| v.as_object())
+        .map(|t| TurnUsage {
+            input_tokens: t.get("input").and_then(|v| v.as_u64()).unwrap_or(0),
+            output_tokens: t.get("output").and_then(|v| v.as_u64()).unwrap_or(0),
+            cache_read_tokens: t
+                .get("cache")
+                .and_then(|c| c.get("read"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            cache_write_tokens: t
+                .get("cache")
+                .and_then(|c| c.get("write"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+        });
 
     let mut text_parts = Vec::new();
     let mut thinking_parts = Vec::new();
@@ -351,9 +361,15 @@ pub fn opencode_project_id(cwd: &Path) -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let mut ids: Vec<&str> = roots.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let mut ids: Vec<&str> = roots
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
     ids.sort_unstable();
-    ids.first().map(|s| s.to_string()).unwrap_or_else(|| "global".to_string())
+    ids.first()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "global".to_string())
 }
 
 /// The model the imported session continues with. OpenCode fails with "model not found" when a
@@ -361,24 +377,33 @@ pub fn opencode_project_id(cwd: &Path) -> String {
 /// an OpenCode source session; otherwise use OpenCode's configured default (`model` in
 /// opencode.json); otherwise map Claude/GPT model names to their provider; otherwise fall back.
 fn opencode_model(bundle: &RelayBundle) -> (String, String) {
-    let split = |m: &str| m.split_once('/').map(|(p, id)| (p.to_string(), id.to_string()));
-    if bundle.source_harness == Harness::OpenCode {
-        if let Some(pm) = bundle.model.as_deref().and_then(split) {
-            return pm;
-        }
+    let split = |m: &str| {
+        m.split_once('/')
+            .map(|(p, id)| (p.to_string(), id.to_string()))
+    };
+    if bundle.source_harness == Harness::OpenCode
+        && let Some(pm) = bundle.model.as_deref().and_then(split)
+    {
+        return pm;
     }
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| crate::parsers::home_dir().map(|h| h.join(".config")));
     if let Some(dir) = config_dir {
         for name in ["opencode.json", "opencode.jsonc", "config.json"] {
-            let Ok(text) = fs::read_to_string(dir.join("opencode").join(name)) else { continue };
+            let Ok(text) = fs::read_to_string(dir.join("opencode").join(name)) else {
+                continue;
+            };
             // tolerate // comments in .jsonc
-            let cleaned: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-            if let Ok(v) = serde_json::from_str::<Value>(&cleaned) {
-                if let Some(pm) = v.get("model").and_then(|m| m.as_str()).and_then(split) {
-                    return pm;
-                }
+            let cleaned: String = text
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if let Ok(v) = serde_json::from_str::<Value>(&cleaned)
+                && let Some(pm) = v.get("model").and_then(|m| m.as_str()).and_then(split)
+            {
+                return pm;
             }
         }
     }
@@ -556,12 +581,13 @@ pub fn write(
                 "model": { "providerID": provider_id, "modelID": model_id },
             })
         } else {
-            let parent = match &last_user_id {
-                Some(id) => id.clone(),
-                None => {
-                    // OpenCode requires every assistant message to answer a user message.
-                    let uid = opencode_id("msg", false, base_ms, 0);
-                    messages.insert(0, json!({
+            let parent =
+                match &last_user_id {
+                    Some(id) => id.clone(),
+                    None => {
+                        // OpenCode requires every assistant message to answer a user message.
+                        let uid = opencode_id("msg", false, base_ms, 0);
+                        messages.insert(0, json!({
                         "info": {
                             "id": uid, "sessionID": ses_id, "role": "user",
                             "time": { "created": base_ms }, "agent": "build",
@@ -573,10 +599,10 @@ pub fn write(
                             "text": "[relay] Continue the session below.",
                         }],
                     }));
-                    last_user_id = Some(uid.clone());
-                    uid
-                }
-            };
+                        last_user_id = Some(uid.clone());
+                        uid
+                    }
+                };
             json!({
                 "id": msg_id,
                 "sessionID": ses_id,
@@ -687,10 +713,17 @@ pub fn discover_via_cli(roots: &HarnessRoots, repo_cwd: &Path, out: &mut Vec<Dis
         return;
     }
     let start = res.stdout.iter().position(|&b| b == b'[').unwrap_or(0);
-    let Ok(list) = serde_json::from_slice::<Vec<Value>>(&res.stdout[start..]) else { return };
+    let Ok(list) = serde_json::from_slice::<Vec<Value>>(&res.stdout[start..]) else {
+        return;
+    };
     for s in list {
-        let Some(id) = s.get("id").and_then(|v| v.as_str()) else { continue };
-        let cwd = s.get("directory").and_then(|v| v.as_str()).map(PathBuf::from);
+        let Some(id) = s.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let cwd = s
+            .get("directory")
+            .and_then(|v| v.as_str())
+            .map(PathBuf::from);
         let updated = s.get("updated").and_then(|v| v.as_u64()).unwrap_or(0) / 1000;
         out.push(DiscoveredSession {
             harness: Harness::OpenCode,

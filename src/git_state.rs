@@ -29,15 +29,18 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
         });
         let h_diff = s.spawn(|| {
             Command::new("git")
-                .args(["diff", "HEAD", "--stat=100", "--patch", "--no-color", "--unified=3"])
+                .args([
+                    "diff",
+                    "HEAD",
+                    "--stat=100",
+                    "--patch",
+                    "--no-color",
+                    "--unified=3",
+                ])
                 .current_dir(dir)
                 .output()
         });
-        (
-            h_root.join().ok(),
-            h_status.join().ok(),
-            h_diff.join().ok(),
-        )
+        (h_root.join().ok(), h_status.join().ok(), h_diff.join().ok())
     });
 
     let root_out = match root_res {
@@ -52,46 +55,48 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
     let mut modified_files = Vec::new();
     let mut untracked_files = Vec::new();
 
-    if let Some(Ok(st_out)) = status_res {
-        if st_out.status.success() {
-            let text = String::from_utf8_lossy(&st_out.stdout);
-            for line in text.lines() {
-                if let Some(oid) = line.strip_prefix("# branch.oid ") {
-                    let oid = oid.trim();
-                    if oid != "(initial)" && !oid.is_empty() {
-                        head_commit = Some(oid.chars().take(12).collect());
-                    }
-                } else if let Some(head) = line.strip_prefix("# branch.head ") {
-                    let head = head.trim();
-                    if !head.is_empty() {
-                        branch = Some(head.to_string());
-                    }
-                } else if let Some(path) = line.strip_prefix("? ") {
+    if let Some(Ok(st_out)) = status_res
+        && st_out.status.success()
+    {
+        let text = String::from_utf8_lossy(&st_out.stdout);
+        for line in text.lines() {
+            if let Some(oid) = line.strip_prefix("# branch.oid ") {
+                let oid = oid.trim();
+                if oid != "(initial)" && !oid.is_empty() {
+                    head_commit = Some(oid.chars().take(12).collect());
+                }
+            } else if let Some(head) = line.strip_prefix("# branch.head ") {
+                let head = head.trim();
+                if !head.is_empty() {
+                    branch = Some(head.to_string());
+                }
+            } else if let Some(path) = line.strip_prefix("? ") {
+                let p = path.trim();
+                if !p.starts_with(".relay/") && p != ".relay" {
+                    untracked_files.push(p.to_string());
+                }
+            } else if line.starts_with("1 ") || line.starts_with("2 ") {
+                // Format: `1 XY sub mH mI mW hH hI <path>` (9 fields for `1`, 10 for `2`)
+                let xy = line.as_bytes().get(2..4);
+                let path = if line.starts_with("1 ") {
+                    line.splitn(9, ' ').nth(8)
+                } else {
+                    line.splitn(10, ' ')
+                        .nth(9)
+                        .map(|p| p.split('\t').next().unwrap_or(p))
+                };
+                if let (Some(xy), Some(path)) = (xy, path) {
                     let p = path.trim();
-                    if !p.starts_with(".relay/") && p != ".relay" {
-                        untracked_files.push(p.to_string());
+                    if p.starts_with(".relay/") || p == ".relay" {
+                        continue;
                     }
-                } else if line.starts_with("1 ") || line.starts_with("2 ") {
-                    // Format: `1 XY sub mH mI mW hH hI <path>` (9 fields for `1`, 10 for `2`)
-                    let xy = line.as_bytes().get(2..4);
-                    let path = if line.starts_with("1 ") {
-                        line.splitn(9, ' ').nth(8)
-                    } else {
-                        line.splitn(10, ' ').nth(9).map(|p| p.split('\t').next().unwrap_or(p))
-                    };
-                    if let (Some(xy), Some(path)) = (xy, path) {
-                        let p = path.trim();
-                        if p.starts_with(".relay/") || p == ".relay" {
-                            continue;
-                        }
-                        let x = xy[0] as char;
-                        let y = xy[1] as char;
-                        if x != '.' {
-                            staged_files.push(p.to_string());
-                        }
-                        if y != '.' {
-                            modified_files.push(p.to_string());
-                        }
+                    let x = xy[0] as char;
+                    let y = xy[1] as char;
+                    if x != '.' {
+                        staged_files.push(p.to_string());
+                    }
+                    if y != '.' {
+                        modified_files.push(p.to_string());
                     }
                 }
             }
@@ -107,21 +112,23 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
 
     if is_dirty {
         let raw_combined = match diff_res {
-            Some(Ok(o)) if o.status.success() => {
-                String::from_utf8_lossy(&o.stdout).into_owned()
-            }
+            Some(Ok(o)) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
             _ => {
                 // Unborn HEAD fallback (no commits yet)
                 let mut combined = git_stdout(
                     &repo_root,
-                    &["diff", "--cached", "--stat=100", "--patch", "--no-color", "--unified=3"],
+                    &[
+                        "diff",
+                        "--cached",
+                        "--stat=100",
+                        "--patch",
+                        "--no-color",
+                        "--unified=3",
+                    ],
                 )
                 .unwrap_or_default();
-                let unstaged = git_stdout(
-                    &repo_root,
-                    &["diff", "--no-color", "--unified=3"],
-                )
-                .unwrap_or_default();
+                let unstaged = git_stdout(&repo_root, &["diff", "--no-color", "--unified=3"])
+                    .unwrap_or_default();
                 if !unstaged.is_empty() {
                     if !combined.is_empty() {
                         combined.push('\n');
@@ -145,12 +152,11 @@ pub fn capture_git_snapshot(dir: &Path, max_diff_bytes: usize) -> Result<Option<
 
         // Detect binary files directly from `Binary files a/<p> and b/<p> differ` or `Bin ` in stat
         for line in patch_part.lines() {
-            if let Some(rest) = line.strip_prefix("Binary files ") {
-                if let Some(b_part) = rest.split(" and b/").nth(1) {
-                    if let Some(path) = b_part.strip_suffix(" differ") {
-                        binary_files.push(path.trim().to_string());
-                    }
-                }
+            if let Some(rest) = line.strip_prefix("Binary files ")
+                && let Some(b_part) = rest.split(" and b/").nth(1)
+                && let Some(path) = b_part.strip_suffix(" differ")
+            {
+                binary_files.push(path.trim().to_string());
             }
         }
 
@@ -207,7 +213,7 @@ pub fn truncate_diff_cleanly(diff: &str, max_bytes: usize) -> String {
     let mut stopped = false;
 
     for line in diff.lines() {
-        if !stopped && out.len() + line.len() + 1 <= max_bytes {
+        if !stopped && out.len() + line.len() < max_bytes {
             out.push_str(line);
             out.push('\n');
         } else {

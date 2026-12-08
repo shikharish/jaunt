@@ -58,10 +58,10 @@ pub fn watch_session(
         }
 
         count += 1;
-        if let Some(max_iters) = opts.iterations {
-            if count >= max_iters {
-                break;
-            }
+        if let Some(max_iters) = opts.iterations
+            && count >= max_iters
+        {
+            break;
         }
         thread::sleep(Duration::from_millis(opts.interval_ms.max(100)));
     }

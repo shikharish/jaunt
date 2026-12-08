@@ -32,7 +32,11 @@ struct ParsedLine {
 fn parse_line(line: &[u8]) -> Option<ParsedLine> {
     let val: Value = serde_json::from_slice(line).ok()?;
     let obj = val.as_object()?;
-    let entry_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let entry_type = obj
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
 
     let session_id = obj
         .get("sessionId")
@@ -162,10 +166,10 @@ fn parse_line(line: &[u8]) -> Option<ParsedLine> {
                 _ => {}
             }
         }
-    } else if entry_type == "system" {
-        if let Some(c) = obj.get("content").and_then(|v| v.as_str()) {
-            text_parts.push(c.to_string());
-        }
+    } else if entry_type == "system"
+        && let Some(c) = obj.get("content").and_then(|v| v.as_str())
+    {
+        text_parts.push(c.to_string());
     }
 
     let thinking = if thinking_parts.is_empty() {
@@ -229,20 +233,21 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
     let mut call_meta: HashMap<String, (String, ToolKind)> = HashMap::new();
 
     for rec in records.into_iter().flatten() {
-        if let Some(sid) = rec.session_id {
-            if !sid.is_empty() {
-                bundle.session_id = sid;
-            }
+        if let Some(sid) = rec.session_id
+            && !sid.is_empty()
+        {
+            bundle.session_id = sid;
         }
-        if let Some(cwd) = rec.cwd {
-            if bundle.cwd.as_os_str().is_empty() && !cwd.is_empty() {
-                bundle.cwd = PathBuf::from(cwd);
-            }
+        if let Some(cwd) = rec.cwd
+            && bundle.cwd.as_os_str().is_empty()
+            && !cwd.is_empty()
+        {
+            bundle.cwd = PathBuf::from(cwd);
         }
-        if let Some(br) = rec.git_branch {
-            if !br.is_empty() {
-                bundle.git_branch = Some(br);
-            }
+        if let Some(br) = rec.git_branch
+            && !br.is_empty()
+        {
+            bundle.git_branch = Some(br);
         }
         if let Some(m) = rec.model {
             bundle.model = Some(m);
@@ -321,7 +326,8 @@ pub fn write(
             } else {
                 encode_claude_project_dir(&bundle.cwd)
             };
-            base.join(proj_slug).join(format!("{}.jsonl", new_session_id))
+            base.join(proj_slug)
+                .join(format!("{}.jsonl", new_session_id))
         }
     };
 

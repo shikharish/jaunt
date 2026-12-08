@@ -47,7 +47,7 @@ TAKEOVER = ("You are taking over this task from another agent that was stopped p
 # Python virtualenvs hold absolute paths to the folder they were made in; copying one would make
 # tests import the original repo's code. uv recreates them quickly from its cache.
 NO_VENV = shutil.ignore_patterns(".venv")
-CONDS = ["latest", "user_msgs", "tail", "summary", "relay", "full"]
+CONDS = ["latest", "user_msgs", "tail", "summary", "relay", "full", "full_continue"]
 
 
 def env_for(repo, extra=None):
@@ -208,6 +208,7 @@ def make_summary(task, work, a_info, budget):
     if not f.exists():
         full = work / task["name"] / "transcript.md"
         full.write_text(ceval.fit_render(ceval.render_neutral(a_info["session"]), ceval.RENDER_CAP))
+        # (a_info["session"] is already the path-rewritten copy made in phase_b)
         out, secs = ceval.pi(ceval.STRONG, ceval.SUMMARY_PROMPT.format(words=int(budget * 0.7)), [full])
         f.write_text(out[: budget * 4])
         (work / task["name"] / "summary_secs.txt").write_text(f"{secs:.1f}")
@@ -223,6 +224,19 @@ def phase_b(task, cond, rep, work, a_info, budget):
     shutil.copytree(work / task["name"] / "A" / "snapshot", repo, symlinks=True, ignore=NO_VENV)
     p1, p2, p3 = task["prompts"]
     sess_dir = d / "sessions"
+    # The stopped session names the original repo by absolute path. A takeover continues in its own
+    # copy, as a user would continue in the same folder: point the header's cwd at the copy and make
+    # every other mention of the old repo relative, so no agent can wander into another run's files.
+    raw = pathlib.Path(a_info["session"]).read_text()
+    try:  # the folder the stopped agent really worked in, from the session header
+        a_repo = json.loads(raw.splitlines()[0]).get("cwd") or str(work / task["name"] / "A" / "repo")
+    except (json.JSONDecodeError, IndexError):
+        a_repo = str(work / task["name"] / "A" / "repo")
+    raw = raw.replace(f'"cwd":"{a_repo}"', f'"cwd":"{repo}"').replace(f'"cwd": "{a_repo}"', f'"cwd": "{repo}"')
+    raw = raw.replace(a_repo + "/", "").replace(a_repo, ".")
+    src_session = d / "a_session.jsonl"
+    src_session.write_text(raw)
+    a_info = dict(a_info, session=str(src_session))
     skip = 0
     ctx_tokens = None
     if cond == "latest":
@@ -252,6 +266,12 @@ def phase_b(task, cond, rep, work, a_info, budget):
         ctx_tokens = j["compaction"]["compacted_tokens"]
         skip = len(pathlib.Path(sess).read_text().splitlines())
         args = ["--session", sess, TAKEOVER]
+    elif cond == "full_continue":
+        # same complete session, but the prompt a user resuming their own session would type
+        sess = d / "full.jsonl"
+        shutil.copy(a_info["session"], sess)
+        skip = len(sess.read_text().splitlines())
+        args = ["--session", str(sess), "You were stopped partway through my last request. Continue and finish it."]
     elif cond == "full":
         sess = d / "full.jsonl"
         shutil.copy(a_info["session"], sess)
@@ -260,7 +280,7 @@ def phase_b(task, cond, rep, work, a_info, budget):
     else:
         raise ValueError(cond)
     code, secs = print_agent(repo, args, logfile=d / "pi.log")
-    if cond in ("relay", "full"):
+    if cond in ("relay", "full", "full_continue"):
         b_sess = args[1]
     else:
         files = sorted(sess_dir.glob("*.jsonl"))

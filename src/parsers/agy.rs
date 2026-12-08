@@ -307,15 +307,15 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                 model,
                 timestamp,
             } => {
-                if let Some(id) = session_id {
-                    if !id.is_empty() {
-                        bundle.session_id = id;
-                    }
+                if let Some(id) = session_id
+                    && !id.is_empty()
+                {
+                    bundle.session_id = id;
                 }
-                if let Some(c) = cwd {
-                    if !c.is_empty() {
-                        bundle.cwd = PathBuf::from(c);
-                    }
+                if let Some(c) = cwd
+                    && !c.is_empty()
+                {
+                    bundle.cwd = PathBuf::from(c);
                 }
                 if let Some(b) = git_branch {
                     bundle.git_branch = Some(b);
@@ -323,10 +323,10 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                 if let Some(m) = model {
                     bundle.model = Some(m);
                 }
-                if let Some(ts) = timestamp {
-                    if bundle.created_at.is_none() {
-                        bundle.created_at = Some(ts);
-                    }
+                if let Some(ts) = timestamp
+                    && bundle.created_at.is_none()
+                {
+                    bundle.created_at = Some(ts);
                 }
             }
             AgyRecord::Step {
@@ -343,10 +343,10 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                 if let Some(m) = model {
                     bundle.model = Some(m);
                 }
-                if bundle.cwd.as_os_str().is_empty() {
-                    if let Some(c) = inferred_cwd {
-                        bundle.cwd = PathBuf::from(c);
-                    }
+                if bundle.cwd.as_os_str().is_empty()
+                    && let Some(c) = inferred_cwd
+                {
+                    bundle.cwd = PathBuf::from(c);
                 }
                 if let Some(ref ts) = timestamp {
                     if bundle.created_at.is_none() {
@@ -358,13 +358,13 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                     pending_calls.push_back((tc.id.clone(), tc.name.clone(), tc.kind));
                 }
                 for tr in &mut tool_results {
-                    if tr.tool_call_id.is_empty() {
-                        if let Some((cid, cname, ckind)) = pending_calls.pop_front() {
-                            tr.tool_call_id = cid;
-                            if tr.tool_name == "tool_output" {
-                                tr.tool_name = cname;
-                                tr.kind = ckind;
-                            }
+                    if tr.tool_call_id.is_empty()
+                        && let Some((cid, cname, ckind)) = pending_calls.pop_front()
+                    {
+                        tr.tool_call_id = cid;
+                        if tr.tool_name == "tool_output" {
+                            tr.tool_name = cname;
+                            tr.kind = ckind;
                         }
                     }
                 }
@@ -594,11 +594,11 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
         let mut cwd: Option<PathBuf> = None;
 
         for line in head_str.lines().take(8) {
-            if let Ok(v) = serde_json::from_str::<Value>(line) {
-                if let Some(c) = v.get("cwd").and_then(|s| s.as_str()) {
-                    cwd = Some(PathBuf::from(c));
-                    break;
-                }
+            if let Ok(v) = serde_json::from_str::<Value>(line)
+                && let Some(c) = v.get("cwd").and_then(|s| s.as_str())
+            {
+                cwd = Some(PathBuf::from(c));
+                break;
             }
         }
         let matches_repo =

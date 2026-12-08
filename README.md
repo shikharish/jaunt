@@ -36,6 +36,12 @@ How this is checked ([`benchmarks/harness_load/`](benchmarks/harness_load/)):
   needs (goal, changed file, error code and text, decision, constraint, open TODO, uncommitted diff,
   untracked file) are in the request the CLI sends to the model. Results:
   [`harness_load_results.json`](benchmarks/harness_load_results.json).
+- **Strict API rules:** the fake model answers 400, like the real APIs, when a request breaks their
+  structural rules (every tool call has its result, no empty text, no reasoning without a signature).
+  The rules were checked against the tools' own native sessions (0 false flags).
+- **Many real sessions:** 93 real sessions × 4 tools = **372/372** load with 0 API-rule violations,
+  and the latest user message reaches the model every time
+  ([`mass_load_results.json`](benchmarks/mass_load_results.json)).
 - **Reading:** each real CLI does one turn with one shell command against the fake model and saves
   its own session; relay must recover the prompt, the command, the command's output and the reply.
   Results: [`source_parse_results.json`](benchmarks/source_parse_results.json).
@@ -46,7 +52,62 @@ starts a new conversation with the handoff as the first message.
 
 ---
 
-## Does the next model know how to continue?
+## Does the next agent finish the job?
+
+Full details of every test below: [`benchmarks/REPORT.md`](benchmarks/REPORT.md).
+
+**Setup.** A real agent (Pi + Claude Sonnet 5.5) works on a three-part feature in a real repo.
+- **Message 1** gives the full spec. **Message 2** changes part 1. **Message 3** just says "now do part 3".
+- The agent is stopped the moment message 3 arrives.
+- A fresh agent takes over the half-done repo with one kind of handoff.
+- **Hidden tests** that no agent saw decide pass/fail.
+- 10 repos (xid, uuid, go-humanize, tomli, itsdangerous, packaging, simplejson, termcolor, itoa,
+  bytesize), 2 takeovers each ([`task_completion/`](benchmarks/task_completion/)).
+
+| Handoff | All 3 parts pass |
+|---|---:|
+| **relay** (`relay to pi`, 4,000 tokens) | **20/20** |
+| Full original session, resumed natively | 20/20 |
+| All of the user's messages pasted in | 20/20 |
+| Newest part of the transcript (4,000 tokens) | 20/20 |
+| Claude Opus 5.5 writes a summary (4,000 tokens) | 20/20 |
+| Last user message only | 9/20 |
+
+- Any handoff that carries the earlier conversation is enough for these tasks. Only "last message
+  only" fails.
+- **relay matches the alternatives here; it doesn't beat them.** These sessions are small
+  (10k–30k tokens).
+- At a 1,500-token budget relay still finished 20/20.
+
+## Against other converters
+
+The real Claude Code and Codex CLIs wrote genuine long sessions (17 MB / 2 MB). Each converter's
+output was resumed by the real target CLI, then scored on 8 planted facts and on how many tokens the
+target sent to the model ([`competitors/`](benchmarks/competitors/)):
+
+| Long session | relay | session-migrate 0.13 | transession 0.2 | can-bridge 0.2 | ctxmv 0.7 | cc2cx 0.1 |
+|---|---|---|---|---|---|---|
+| Claude → Codex | **8/8, 25k tokens** | 8/8, 166k | 8/8, 166k | 8/8, 159k | 7/8, 22k | 7/8, 6k |
+| Codex → Claude | **8/8, 26k** | 8/8, 223k | 8/8, 225k | 8/8, 225k | 8/8, 13k | – |
+| Claude → OpenCode 1.19 | **8/8, 21k** | refuses this OpenCode version | – | – | – | – |
+
+- **Facts:** the full-copy converters carry the same facts but send 6–9× more tokens. ctxmv and cc2cx
+  trim too, but each drops one fact (the user's constraint; the decision).
+- **Speed:** relay converts fastest (0.01–0.03 s).
+- **Breadth:** session-migrate supports the most tools (18).
+
+## Robustness
+
+- **Fuzzing:** 60,000 mutated sessions (truncated, corrupted, wrong JSON types, mixed formats) gave
+  0 crashes and 0 outputs over budget. All 251,482 outputs read back without error.
+- **Real sessions:** 390 real sessions convert to all 7 formats and back. Through a 6-hop chain
+  (Claude → Codex → Pi → OpenCode → Antigravity → Claude), 380/381 goals and all 882 edited files
+  found at hop 0 survive.
+- **CLI:** 36/36 command and bad-input cases, with no panics.
+- **`fork` + `compare` with real agents:** 8/8 races merged cleanly. compare picked the passing copy
+  both times one failed.
+
+## Can the next model answer questions about the work?
 
 Shrinking a session is easy; the question is whether the next agent can still pick up the work.
 The continuation eval ([`benchmarks/continuation_eval/`](benchmarks/continuation_eval/)) measures that:
@@ -93,31 +154,37 @@ What the numbers say:
 
 ## Speed
 
-From [`benchmarks/run_bench.sh`](benchmarks/run_bench.sh) on an Apple M5 Pro, using generated
-multi-turn sessions in a git repo with uncommitted changes ([`results.json`](benchmarks/results.json)):
+From [`benchmarks/run_bench.sh`](benchmarks/run_bench.sh) on an Apple M5 Pro ([`results.json`](benchmarks/results.json),
+[`scale_results.json`](benchmarks/scale_results.json)):
 
-| Session size | Parse + compact + write | Whole CLI run |
+| Session size | Whole CLI run | Peak memory |
 |---|---:|---:|
-| 1 MB | 7.6 ms | 11.6 ms |
-| 10 MB | 13.4 ms | 21.1 ms |
-| 50 MB | 37.7 ms | 66.7 ms |
+| 10 MB | 21 ms | – |
+| 50 MB | 63 ms | – |
+| 100 MB | 0.16 s | 262 MB |
+| 1 GB | 1.47 s | 2.5 GB |
 
-`relay fork` (two worktrees carrying staged, unstaged, binary and untracked changes, plus two
-sessions): 90 ms median over 5 runs.
+At every size the output stays around 11,000 tokens with all planted facts.
+
+`relay fork`, which makes two worktrees carrying staged, unstaged, binary and untracked changes plus
+two sessions:
+- small repo: 66 ms
+- golang/go (16,683 files, 251 changed entries): 4.8 s, against 6.1 s doing it by hand with
+  `git stash` + `git worktree` ([`fork_scale_results.json`](benchmarks/fork_scale_results.json))
 
 ## Every session on one machine
 
 [`benchmarks/real_corpus/run.py`](benchmarks/real_corpus/run.py) runs relay on every session file
 found locally and saves counts only ([`real_corpus_summary.json`](benchmarks/real_corpus_summary.json)).
-On this machine: 361 sessions (28 Pi, 333 Antigravity), **0 parse failures**, **361/361 within a
-12,000-token budget**, median 8 ms, p95 15 ms.
+On this machine: 407 sessions (42 Pi, 365 Antigravity), **0 parse failures**, **407/407 within a
+12,000-token budget**, median 8 ms, p95 14 ms.
 
 | Session size | Sessions | Median size → after relay |
 |---|---:|---|
-| under 5k tokens | 129 | 2,563 → 1,298 (fits, passed through; hidden reasoning removed) |
-| 5k–15k | 125 | 5,887 → 4,360 |
-| 15k–100k | 92 | 26,092 → 11,860 |
-| over 100k | 15 | 223,224 → 11,844 |
+| under 5k tokens | 152 | 1,526 → 1,457 (fits, passed through; hidden reasoning removed) |
+| 5k–15k | 137 | 6,208 → 5,075 |
+| 15k–100k | 94 | 26,092 → 11,853 |
+| over 100k | 24 | 185,732 → 11,819 |
 
 ---
 
@@ -147,6 +214,9 @@ first:
   through `opencode export`.
 - **Formats change.** The versions tested are in the table above; rerun the harness tests after
   upgrading a tool.
+- **Memory:** relay reads the whole session into memory; peak use is about 2.5× the file size.
+- **Not tested against the paid APIs:** Claude Code, Codex and OpenCode were run against a local
+  fake model with the real APIs' structural rules, not against Anthropic's or OpenAI's servers.
 
 ---
 
@@ -186,6 +256,12 @@ python3 benchmarks/continuation_eval/make_coding_sessions.py --out <dir>        
 python3 benchmarks/continuation_eval/run.py --sessions <list.json> --work <dir> --out <results.json>
 python3 benchmarks/continuation_eval/summarize.py <results.json>
 python3 benchmarks/real_corpus/run.py                                                # every local session, counts only
+python3 benchmarks/harness_load/mass_load.py --sessions <list.json> --bin-dir <dir> --out <out.json>
+python3 benchmarks/task_completion/run.py --work <dir> --out <out.json> --cut 0      # needs pi + Anthropic access
+python3 benchmarks/competitors/run.py --bin-dir <dir> --comp-dir <installs> --long 40 --out <out.json>
+python3 benchmarks/fork_real/run.py --work <dir> --out <out.json>
+python3 benchmarks/cli_matrix.py
+cargo run --release --example fuzz -- fuzz <seed_dir> 10000 1 <out.json>          # and: fuzz corpus <list.txt> <out.json>
 ```
 
 The harness tests need Claude Code, Codex and OpenCode installed somewhere (for example

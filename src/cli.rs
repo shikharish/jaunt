@@ -1,7 +1,5 @@
 use crate::compact::{CompactOptions, compact_bundle, extract_state};
-use crate::fork::{
-    ForkOptions, apply_winner, cleanup_forks, compare_fork, create_fork,
-};
+use crate::fork::{ForkOptions, apply_winner, cleanup_forks, compare_fork, create_fork};
 use crate::ir::{ExportTarget, Harness};
 use crate::parsers::{
     HarnessRoots, discover_sessions, emit_session, is_binary_installed, parse_session_file,
@@ -331,23 +329,21 @@ pub fn run(cli: Cli) -> Result<()> {
                 ui::print_teleport_result(&compacted, &emit, elapsed_ms);
             }
 
-            if launch {
-                if let Some(ref bin) = emit.launch_binary {
-                    if emit.binary_installed {
-                        let status = Command::new(bin)
-                            .args(&emit.launch_args)
-                            .current_dir(&compacted.cwd)
-                            .status()
-                            .with_context(|| format!("failed to launch '{}'", bin))?;
-                        if !status.success() {
-                            bail!("'{}' exited with status {:?}", bin, status.code());
-                        }
-                    } else if !json {
-                        eprintln!(
-                            "note: '{}' is not installed on $PATH; skipping --launch. Run `{}` once installed.",
-                            bin, emit.resume_command
-                        );
+            if launch && let Some(ref bin) = emit.launch_binary {
+                if emit.binary_installed {
+                    let status = Command::new(bin)
+                        .args(&emit.launch_args)
+                        .current_dir(&compacted.cwd)
+                        .status()
+                        .with_context(|| format!("failed to launch '{}'", bin))?;
+                    if !status.success() {
+                        bail!("'{}' exited with status {:?}", bin, status.code());
                     }
+                } else if !json {
+                    eprintln!(
+                        "note: '{}' is not installed on $PATH; skipping --launch. Run `{}` once installed.",
+                        bin, emit.resume_command
+                    );
                 }
             }
             Ok(())
@@ -551,9 +547,14 @@ pub fn run(cli: Cli) -> Result<()> {
             json,
         } => {
             let repo_dir = resolve_repo_dir(repo)?;
-            let mut sessions = discover_sessions(&repo_dir, harness, &roots, if all { limit } else { 200 });
+            let mut sessions =
+                discover_sessions(&repo_dir, harness, &roots, if all { limit } else { 200 });
             if !all {
-                let matching: Vec<_> = sessions.iter().filter(|s| s.matches_repo).cloned().collect();
+                let matching: Vec<_> = sessions
+                    .iter()
+                    .filter(|s| s.matches_repo)
+                    .cloned()
+                    .collect();
                 if !matching.is_empty() {
                     sessions = matching;
                 }
@@ -621,7 +622,11 @@ fn resolve_session_path(
             "no coding-agent session found for '{}'. The newest session on this machine belongs to '{}' ({}); \
              pass `--from {}` to use it, or run `relay list --all`",
             repo_dir.display(),
-            other.cwd.as_ref().map(|c| c.display().to_string()).unwrap_or_else(|| "an unknown folder".into()),
+            other
+                .cwd
+                .as_ref()
+                .map(|c| c.display().to_string())
+                .unwrap_or_else(|| "an unknown folder".into()),
             other.harness.display_name(),
             other.path.display()
         )

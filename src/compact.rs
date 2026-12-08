@@ -1,8 +1,8 @@
 use crate::git_state::capture_git_snapshot;
 use crate::ir::{
-    CompactionReport, DecisionItem, ExtractedState, FailingCommand, FileEditEntry,
-    FileLedgerEntry, RelayBundle, Role, TodoItem, ToolCall, ToolKind, ToolResult, Turn,
-    estimate_json_tokens, estimate_tokens, preview_label,
+    CompactionReport, DecisionItem, ExtractedState, FailingCommand, FileEditEntry, FileLedgerEntry,
+    RelayBundle, Role, TodoItem, ToolCall, ToolKind, ToolResult, Turn, estimate_json_tokens,
+    estimate_tokens, preview_label,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -41,7 +41,11 @@ impl Default for CompactOptions {
 
 /// Extract structured critical state from a raw `RelayBundle` without mutating turns.
 /// This powers both `relay inspect` and Phase 1 of deterministic compaction.
-pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_bytes: usize) -> ExtractedState {
+pub fn extract_state(
+    bundle: &RelayBundle,
+    attach_git_diff: bool,
+    max_git_diff_bytes: usize,
+) -> ExtractedState {
     let mut state = ExtractedState::default();
 
     // If this bundle was itself parsed from a previous Relay handoff, seed state from it first
@@ -51,8 +55,11 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
     // state (the header was written after them). Only turns after them may resolve a failure the
     // header recorded. The header says how many such turns follow it.
     let newer_than_header_from: usize = handoff_history_end(&bundle.turns);
-    let seeded_failure_keys: HashSet<String> =
-        state.failing_commands.iter().map(|f| command_key(&f.command)).collect();
+    let seeded_failure_keys: HashSet<String> = state
+        .failing_commands
+        .iter()
+        .map(|f| command_key(&f.command))
+        .collect();
 
     // Map tool_call_id -> (tool_name, ToolKind, command/path hint)
     let mut call_index: HashMap<String, (String, ToolKind, String)> = HashMap::new();
@@ -68,7 +75,10 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
 
     let mut edit_map: BTreeMap<String, (u32, usize, Option<String>)> = BTreeMap::new();
     for entry in state.files_edited.drain(..) {
-        edit_map.insert(entry.path, (entry.edit_count, entry.last_turn, entry.summary));
+        edit_map.insert(
+            entry.path,
+            (entry.edit_count, entry.last_turn, entry.summary),
+        );
     }
 
     let mut seen_decisions: HashSet<String> = state
@@ -89,7 +99,10 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
 
     for turn in &bundle.turns {
         // 1. User goals
-        if turn.role == Role::User && !turn.text.trim().is_empty() && !is_relay_handoff_text(&turn.text) {
+        if turn.role == Role::User
+            && !turn.text.trim().is_empty()
+            && !is_relay_handoff_text(&turn.text)
+        {
             let trimmed = turn.text.trim();
             if state.original_goal.is_empty() && trimmed.len() >= 8 {
                 state.original_goal = clip_goal(trimmed, 1200);
@@ -106,7 +119,13 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
             && !turn.text.is_empty()
             && !is_relay_handoff_text(&turn.text)
         {
-            extract_decisions_from_text(&turn.text, turn.role, turn.index, &mut seen_decisions, &mut state.decisions);
+            extract_decisions_from_text(
+                &turn.text,
+                turn.role,
+                turn.index,
+                &mut seen_decisions,
+                &mut state.decisions,
+            );
             extract_todos_from_text(&turn.text, turn.index, &mut todo_map);
         }
 
@@ -120,7 +139,9 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
             match tc.kind {
                 ToolKind::ReadFile => {
                     if let Some((path, range)) = extract_read_target(tc) {
-                        let entry = read_map.entry(path).or_insert_with(|| (Vec::new(), 0, turn.index));
+                        let entry = read_map
+                            .entry(path)
+                            .or_insert_with(|| (Vec::new(), 0, turn.index));
                         if let Some(r) = range {
                             entry.0.push(r);
                         }
@@ -130,7 +151,9 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
                 }
                 ToolKind::EditFile => {
                     for (path, summary) in extract_edit_targets(tc) {
-                        let entry = edit_map.entry(path).or_insert_with(|| (0, turn.index, None));
+                        let entry = edit_map
+                            .entry(path)
+                            .or_insert_with(|| (0, turn.index, None));
                         entry.0 += 1;
                         entry.1 = turn.index;
                         if summary.is_some() {
@@ -141,7 +164,9 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
                 ToolKind::Shell => {
                     // Files written by the shell (`cat > f <<EOF`, `tee`, `sed -i`, python open(..,'w'))
                     for path in extract_shell_write_targets(&hint) {
-                        let entry = edit_map.entry(path).or_insert_with(|| (0, turn.index, None));
+                        let entry = edit_map
+                            .entry(path)
+                            .or_insert_with(|| (0, turn.index, None));
                         entry.0 += 1;
                         entry.1 = turn.index;
                         if entry.2.is_none() {
@@ -150,7 +175,9 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
                     }
                     // Catch read/edit hints inside shell commands (e.g., `sed -n '1,80p' src/foo.rs`)
                     if let Some((path, range)) = extract_shell_read_hint(&hint) {
-                        let entry = read_map.entry(path).or_insert_with(|| (Vec::new(), 0, turn.index));
+                        let entry = read_map
+                            .entry(path)
+                            .or_insert_with(|| (Vec::new(), 0, turn.index));
                         if let Some(r) = range {
                             entry.0.push(r);
                         }
@@ -178,7 +205,11 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
             // stale errors would otherwise crowd the handoff and mislead the next agent.
             if !failed && call_kind == ToolKind::Shell && !cmd_hint.is_empty() {
                 let key = command_key(&cmd_hint);
-                let position = bundle.turns.iter().position(|t| std::ptr::eq(t, turn)).unwrap_or(0);
+                let position = bundle
+                    .turns
+                    .iter()
+                    .position(|t| std::ptr::eq(t, turn))
+                    .unwrap_or(0);
                 let may_resolve_seeded = position >= newer_than_header_from;
                 state.failing_commands.retain(|f| {
                     let k = command_key(&f.command);
@@ -255,32 +286,29 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
     }
 
     // Attach live git diff snapshot if requested and cwd is a git repo
-    if attach_git_diff && !bundle.cwd.as_os_str().is_empty() {
-        if let Ok(Some(snap)) = capture_git_snapshot(&bundle.cwd, max_git_diff_bytes) {
-            // Ensure dirty tracked files also appear in files_edited ledger
-            let mut known_edits: HashSet<String> = state
-                .files_edited
-                .iter()
-                .map(|e| normalize_path_key(&e.path, &snap.repo_root))
-                .collect();
-            let last_turn = bundle.turns.len().saturating_sub(1);
-            for f in snap
-                .modified_files
-                .iter()
-                .chain(snap.staged_files.iter())
-            {
-                let norm = normalize_path_key(f, &snap.repo_root);
-                if known_edits.insert(norm) {
-                    state.files_edited.push(FileEditEntry {
-                        path: f.clone(),
-                        edit_count: 1,
-                        last_turn,
-                        summary: Some("dirty working tree".to_string()),
-                    });
-                }
+    if attach_git_diff
+        && !bundle.cwd.as_os_str().is_empty()
+        && let Ok(Some(snap)) = capture_git_snapshot(&bundle.cwd, max_git_diff_bytes)
+    {
+        // Ensure dirty tracked files also appear in files_edited ledger
+        let mut known_edits: HashSet<String> = state
+            .files_edited
+            .iter()
+            .map(|e| normalize_path_key(&e.path, &snap.repo_root))
+            .collect();
+        let last_turn = bundle.turns.len().saturating_sub(1);
+        for f in snap.modified_files.iter().chain(snap.staged_files.iter()) {
+            let norm = normalize_path_key(f, &snap.repo_root);
+            if known_edits.insert(norm) {
+                state.files_edited.push(FileEditEntry {
+                    path: f.clone(),
+                    edit_count: 1,
+                    last_turn,
+                    summary: Some("dirty working tree".to_string()),
+                });
             }
-            state.git_snapshot = Some(snap);
         }
+        state.git_snapshot = Some(snap);
     }
 
     if state.current_goal.is_empty() {
@@ -329,7 +357,10 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     let total_results: usize = raw.turns.iter().map(|t| t.tool_results.len()).sum();
     let mut result_seq = 0usize;
     // In fit mode only the newest earlier handoff is kept (it already carries the older ones' state).
-    let last_handoff_idx = raw.turns.iter().rposition(|t| is_relay_handoff_text(&t.text));
+    let last_handoff_idx = raw
+        .turns
+        .iter()
+        .rposition(|t| is_relay_handoff_text(&t.text));
 
     for (idx, turn) in raw.turns.iter().enumerate() {
         if opts.drop_system_prompts && turn.role == Role::System {
@@ -442,7 +473,11 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
         }
 
         // Trim verbose intermediate assistant walls of text on older turns
-        let text = if !fits && !is_tail && turn.role == Role::Assistant && estimate_tokens(&turn.text) > 220 {
+        let text = if !fits
+            && !is_tail
+            && turn.role == Role::Assistant
+            && estimate_tokens(&turn.text) > 220
+        {
             summarize_older_assistant_text(&turn.text, 600)
         } else {
             turn.text.clone()
@@ -470,18 +505,23 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     };
     let mut handoff_tokens = estimate_tokens(&handoff_md);
 
-    let handoff_ceiling = (opts.budget_tokens * 75 / 100).max(500).min(opts.budget_tokens);
+    let handoff_ceiling = (opts.budget_tokens * 75 / 100)
+        .max(500)
+        .min(opts.budget_tokens);
     if handoff_tokens > handoff_ceiling {
         // Step 3a: Keep the most recently read files if a huge session read 100+ files
         if state.files_read.len() > 24 {
-            state.files_read.sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
+            state
+                .files_read
+                .sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
             state.files_read.truncate(24);
             state.files_read.sort_by(|a, b| a.path.cmp(&b.path));
         }
         // Step 3b: Cap git diff hunks cleanly
         if let Some(ref mut snap) = state.git_snapshot {
             let max_diff_chars = (handoff_ceiling / 2).saturating_mul(3).max(400);
-            snap.diff_hunks = crate::git_state::truncate_diff_cleanly(&snap.diff_hunks, max_diff_chars);
+            snap.diff_hunks =
+                crate::git_state::truncate_diff_cleanly(&snap.diff_hunks, max_diff_chars);
         }
         if !fits {
             handoff_md = render_handoff_markdown(raw, &state);
@@ -502,7 +542,9 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
             }
         }
         if state.files_edited.len() > 30 {
-            state.files_edited.sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
+            state
+                .files_edited
+                .sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
             state.files_edited.truncate(30);
             state.files_edited.sort_by(|a, b| a.path.cmp(&b.path));
         }
@@ -528,7 +570,11 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     // 2. Any earlier failing tool turn not already in tail
     // 3. Earlier user turns if room remains
     let remaining_budget = opts.budget_tokens.saturating_sub(handoff_tokens + 16);
-    let mut selected_turns = select_turns_within_budget(&processed_turns, remaining_budget, opts.preserve_recent_turns);
+    let mut selected_turns = select_turns_within_budget(
+        &processed_turns,
+        remaining_budget,
+        opts.preserve_recent_turns,
+    );
     expand_with_spare_budget(&mut selected_turns, raw, remaining_budget);
 
     repair_tool_pairs(&mut selected_turns);
@@ -610,7 +656,6 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     out
 }
 
-
 /// Facts about the very end of the session, so the next agent knows exactly where work stopped:
 /// the latest user message, the last tool call and how it ended, and the agent's last words.
 fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
@@ -626,7 +671,10 @@ fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
         .iter()
         .rev()
         .find(|t| t.role == Role::User && !t.text.trim().is_empty());
-    let last_call = turns.iter().rev().find_map(|t| t.tool_calls.last().map(|c| (t.index, c)));
+    let last_call = turns
+        .iter()
+        .rev()
+        .find_map(|t| t.tool_calls.last().map(|c| (t.index, c)));
     let last_assistant = turns
         .iter()
         .rev()
@@ -644,7 +692,11 @@ fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
     }
     if let Some((idx, call)) = last_call {
         let hint = extract_call_hint(call);
-        let shown = if hint.is_empty() { one_line_clip(&call.arguments.to_string(), 240) } else { one_line_clip(&hint, 240) };
+        let shown = if hint.is_empty() {
+            one_line_clip(&call.arguments.to_string(), 240)
+        } else {
+            one_line_clip(&hint, 240)
+        };
         let result = turns
             .iter()
             .filter(|t| t.index >= idx)
@@ -661,7 +713,11 @@ fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
                     .find(|l| !l.is_empty())
                     .map(|l| one_line_clip(l, 160))
                     .unwrap_or_default();
-                format!("{} — last output line: `{}`", if failed { "FAILED" } else { "finished" }, last_line.replace('`', "'"))
+                format!(
+                    "{} — last output line: `{}`",
+                    if failed { "FAILED" } else { "finished" },
+                    last_line.replace('`', "'")
+                )
             }
             None => "no result recorded (the session ended while it was running)".to_string(),
         };
@@ -680,7 +736,9 @@ fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
             one_line_clip(&a.text, 500)
         ));
     }
-    let ends_on_tool = turns.last().is_some_and(|t| !t.tool_results.is_empty() || !t.tool_calls.is_empty());
+    let ends_on_tool = turns
+        .last()
+        .is_some_and(|t| !t.tool_results.is_empty() || !t.tool_calls.is_empty());
     if ends_on_tool {
         md.push_str("- The session ended in the middle of the agent's work on the latest user message: check the last tool result, then continue that request.\n");
     }
@@ -801,7 +859,11 @@ pub fn render_slim_header(bundle: &RelayBundle, state: &ExtractedState) -> Strin
         bundle.session_id,
         bundle.cwd.display()
     ));
-    if let Some(b) = bundle.git_branch.as_ref().or_else(|| state.git_snapshot.as_ref().and_then(|g| g.branch.as_ref())) {
+    if let Some(b) = bundle
+        .git_branch
+        .as_ref()
+        .or_else(|| state.git_snapshot.as_ref().and_then(|g| g.branch.as_ref()))
+    {
         md.push_str(&format!("- **Git Branch:** `{}`\n", b));
     }
     if let Some(ref m) = bundle.model {
@@ -813,35 +875,35 @@ pub fn render_slim_header(bundle: &RelayBundle, state: &ExtractedState) -> Strin
 }
 
 fn render_git_section(state: &ExtractedState, md: &mut String) {
-    if let Some(ref snap) = state.git_snapshot {
-        if snap.is_dirty {
-            md.push_str("\n## Dirty Working Tree (git diff)\n");
-            if !snap.untracked_files.is_empty() {
-                md.push_str(&format!(
-                    "Untracked files: {}\n",
-                    snap.untracked_files
-                        .iter()
-                        .map(|f| format!("`{f}`"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            if !snap.binary_files.is_empty() {
-                md.push_str(&format!(
-                    "Binary modified files: {}\n",
-                    snap.binary_files
-                        .iter()
-                        .map(|f| format!("`{f}`"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            if !snap.diff_stat.is_empty() {
-                md.push_str(&format!("```text\n{}\n```\n", snap.diff_stat));
-            }
-            if !snap.diff_hunks.is_empty() {
-                md.push_str(&format!("```diff\n{}\n```\n", snap.diff_hunks.trim_end()));
-            }
+    if let Some(ref snap) = state.git_snapshot
+        && snap.is_dirty
+    {
+        md.push_str("\n## Dirty Working Tree (git diff)\n");
+        if !snap.untracked_files.is_empty() {
+            md.push_str(&format!(
+                "Untracked files: {}\n",
+                snap.untracked_files
+                    .iter()
+                    .map(|f| format!("`{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if !snap.binary_files.is_empty() {
+            md.push_str(&format!(
+                "Binary modified files: {}\n",
+                snap.binary_files
+                    .iter()
+                    .map(|f| format!("`{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if !snap.diff_stat.is_empty() {
+            md.push_str(&format!("```text\n{}\n```\n", snap.diff_stat));
+        }
+        if !snap.diff_hunks.is_empty() {
+            md.push_str(&format!("```diff\n{}\n```\n", snap.diff_hunks.trim_end()));
         }
     }
 }
@@ -849,7 +911,6 @@ fn render_git_section(state: &ExtractedState, md: &mut String) {
 // ---------------------------------------------------------------------------
 // Internal helpers (zero-regex, fast byte/line scanning)
 // ---------------------------------------------------------------------------
-
 
 /// Spend budget left after turn selection on detail that folding removed, newest first:
 /// folded (passing) tool outputs come back as head+tail clips, and shortened older assistant
@@ -865,7 +926,9 @@ fn expand_with_spare_budget(selected: &mut [Turn], raw: &RelayBundle, budget: us
         if used + 50 >= budget {
             break;
         }
-        let Some(rt) = raw_by_index.get(&t.index) else { continue };
+        let Some(rt) = raw_by_index.get(&t.index) else {
+            continue;
+        };
         if t.role == Role::Assistant && rt.text.len() > t.text.len() {
             let spare_chars = (budget - used).saturating_mul(3);
             let full = if rt.text.len() > MAX_EXPAND_CHARS.max(t.text.len()) {
@@ -909,7 +972,6 @@ fn expand_with_spare_budget(selected: &mut [Turn], raw: &RelayBundle, budget: us
     }
 }
 
-
 /// Native session formats are replayed to model APIs that reject a tool result without its call and
 /// (except at the very end) a call without its result. Damaged or truncated logs can contain both,
 /// so: results whose call is missing are dropped, and calls whose result is missing get a short
@@ -922,7 +984,8 @@ fn repair_tool_pairs(turns: &mut Vec<Turn>) {
         .collect();
     let mut answered: HashSet<String> = HashSet::new();
     for t in turns.iter_mut() {
-        t.tool_results.retain(|r| r.tool_call_id.is_empty() || calls.contains(&r.tool_call_id));
+        t.tool_results
+            .retain(|r| r.tool_call_id.is_empty() || calls.contains(&r.tool_call_id));
         for r in &t.tool_results {
             answered.insert(r.tool_call_id.clone());
         }
@@ -973,9 +1036,13 @@ fn repair_tool_pairs(turns: &mut Vec<Turn>) {
         i += 1;
     }
     // drop turns that became empty
-    turns.retain(|t| !(t.text.trim().is_empty() && t.thinking.is_none() && t.tool_calls.is_empty() && t.tool_results.is_empty()));
+    turns.retain(|t| {
+        !(t.text.trim().is_empty()
+            && t.thinking.is_none()
+            && t.tool_calls.is_empty()
+            && t.tool_results.is_empty())
+    });
 }
-
 
 /// Last line of defence for `--budget`: token estimates of clipped text can drift, so if the total
 /// is still over, drop the oldest kept turns (a tool call together with its results), then cut the
@@ -994,7 +1061,10 @@ fn enforce_budget(out: &mut RelayBundle, budget: usize) {
                 let mut first = true;
                 out.turns.retain(|t| {
                     let keep = first
-                        || !(t.text.trim().is_empty() && t.thinking.is_none() && t.tool_calls.is_empty() && t.tool_results.is_empty());
+                        || !(t.text.trim().is_empty()
+                            && t.thinking.is_none()
+                            && t.tool_calls.is_empty()
+                            && t.tool_results.is_empty());
                     first = false;
                     keep
                 });
@@ -1005,17 +1075,20 @@ fn enforce_budget(out: &mut RelayBundle, budget: usize) {
                 break;
             }
             h.text = safe_truncate_utf8(&h.text, keep);
-            h.text.push_str("\n... [handoff capped to strict --budget ceiling]\n");
+            h.text
+                .push_str("\n... [handoff capped to strict --budget ceiling]\n");
         }
         out.recompute_stats();
     }
     if rounds > 0 {
-        if let Some(h) = out.turns.first_mut() {
-            if let Some(i) = h.text.rfind(KEPT_MARKER) {
-                h.text.truncate(i);
-                let kept = out.turns.len() - 1;
-                out.turns[0].text.push_str(&format!("{}{} -->\n", KEPT_MARKER, kept));
-            }
+        if let Some(h) = out.turns.first_mut()
+            && let Some(i) = h.text.rfind(KEPT_MARKER)
+        {
+            h.text.truncate(i);
+            let kept = out.turns.len() - 1;
+            out.turns[0]
+                .text
+                .push_str(&format!("{}{} -->\n", KEPT_MARKER, kept));
         }
         for (i, t) in out.turns.iter_mut().enumerate() {
             t.index = i;
@@ -1140,11 +1213,18 @@ const KEPT_MARKER: &str = "<!-- relay-kept-turns: ";
 
 /// Index of the first turn that is newer than the newest relay handoff in `turns` (0 if none).
 fn handoff_history_end(turns: &[Turn]) -> usize {
-    let Some(pos) = turns.iter().rposition(|t| is_relay_handoff_text(&t.text)) else { return 0 };
+    let Some(pos) = turns.iter().rposition(|t| is_relay_handoff_text(&t.text)) else {
+        return 0;
+    };
     let kept = turns[pos]
         .text
         .rfind(KEPT_MARKER)
-        .and_then(|i| turns[pos].text[i + KEPT_MARKER.len()..].split_whitespace().next().map(str::to_string))
+        .and_then(|i| {
+            turns[pos].text[i + KEPT_MARKER.len()..]
+                .split_whitespace()
+                .next()
+                .map(str::to_string)
+        })
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(0);
     pos + 1 + kept
@@ -1217,9 +1297,7 @@ fn seed_state_from_existing_handoffs(turns: &[Turn], state: &mut ExtractedState)
                         if state.original_goal.is_empty() {
                             state.original_goal = orig.trim().to_string();
                         }
-                    } else if !line.trim().is_empty()
-                        && !line.starts_with("(Continue from")
-                    {
+                    } else if !line.trim().is_empty() && !line.starts_with("(Continue from") {
                         goal_lines.push(line.trim().to_string());
                     }
                 }
@@ -1235,7 +1313,8 @@ fn seed_state_from_existing_handoffs(turns: &[Turn], state: &mut ExtractedState)
                 }
                 "Failing Commands & Errors" => {
                     if let Some(rest) = line.strip_prefix("### ") {
-                        let cmd = extract_backticked_prefix(rest).unwrap_or_else(|| rest.trim().to_string());
+                        let cmd = extract_backticked_prefix(rest)
+                            .unwrap_or_else(|| rest.trim().to_string());
                         let exit_code = rest
                             .split("(exit ")
                             .nth(1)
@@ -1336,7 +1415,6 @@ fn parse_ledger_ranges(line: &str) -> Vec<(u32, u32)> {
     out
 }
 
-
 fn looks_like_file_path(t: &str) -> bool {
     !t.is_empty()
         && t.len() < 240
@@ -1349,7 +1427,8 @@ fn looks_like_file_path(t: &str) -> bool {
         && !t.starts_with("/dev/")
         && !t.starts_with("/tmp/")
         && (t.contains('.') || t.contains('/'))
-        && t.chars().all(|c| c.is_alphanumeric() || "._-/~+@".contains(c))
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || "._-/~+@".contains(c))
 }
 
 fn unquote(t: &str) -> &str {
@@ -1385,7 +1464,11 @@ pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
             // heredoc start
             if let Some(pos) = tok.find("<<") {
                 let rest = &tok[pos + 2..];
-                let delim = if rest.is_empty() { toks.get(i + 1).copied().unwrap_or("") } else { rest };
+                let delim = if rest.is_empty() {
+                    toks.get(i + 1).copied().unwrap_or("")
+                } else {
+                    rest
+                };
                 let delim = unquote(delim.trim_start_matches('-'));
                 if !delim.is_empty() {
                     heredoc_end = Some(delim.to_string());
@@ -1394,11 +1477,18 @@ pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
             // redirects: `> f`, `>> f`, `>f`; skip fd redirects like 2>&1, 2>/dev/null
             if let Some(pos) = tok.find('>') {
                 let before = &tok[..pos];
-                if before.ends_with(|c: char| c.is_ascii_digit()) || before.ends_with('&') || before.contains("<") {
+                if before.ends_with(|c: char| c.is_ascii_digit())
+                    || before.ends_with('&')
+                    || before.contains("<")
+                {
                     continue;
                 }
                 let after = tok[pos..].trim_start_matches('>');
-                let target = if after.is_empty() { toks.get(i + 1).copied().unwrap_or("") } else { after };
+                let target = if after.is_empty() {
+                    toks.get(i + 1).copied().unwrap_or("")
+                } else {
+                    after
+                };
                 if !target.starts_with('&') {
                     push(target, &mut out);
                 }
@@ -1425,7 +1515,11 @@ pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
         }
     }
     // python-ish writes inside heredoc bodies (and inline `python -c`)
-    let scan = if body.is_empty() { cmd.to_string() } else { body };
+    let scan = if body.is_empty() {
+        cmd.to_string()
+    } else {
+        body
+    };
     let lits = |s: &str| -> Option<String> {
         let s = s.trim_start();
         let q = s.chars().next()?;
@@ -1440,12 +1534,13 @@ pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
         let l = line.trim();
         if let Some((name, val)) = l.split_once('=') {
             let name = name.trim();
-            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !val.starts_with('=') {
-                if let Some(v) = lits(val) {
-                    if looks_like_file_path(&v) {
-                        vars.push((name.to_string(), v));
-                    }
-                }
+            if !name.is_empty()
+                && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+                && !val.starts_with('=')
+                && let Some(v) = lits(val)
+                && looks_like_file_path(&v)
+            {
+                vars.push((name.to_string(), v));
             }
         }
     }
@@ -1457,7 +1552,11 @@ pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
         let mut parts = inner.splitn(2, ',');
         let first = parts.next().unwrap_or("").trim();
         let mode = parts.next().unwrap_or("");
-        if mode.contains("'w") || mode.contains("\"w") || mode.contains("'a") || mode.contains("\"a") {
+        if mode.contains("'w")
+            || mode.contains("\"w")
+            || mode.contains("'a")
+            || mode.contains("\"a")
+        {
             if let Some(v) = lits(first) {
                 push(&v, &mut out);
             } else if let Some((_, v)) = vars.iter().find(|(n, _)| n == first) {
@@ -1478,7 +1577,10 @@ pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
                 push(&v.clone(), &mut out);
             }
         } else {
-            let var = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
+            let var = before
+                .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or("");
             if let Some((_, v)) = vars.iter().find(|(n, _)| n == var) {
                 push(&v.clone(), &mut out);
             }
@@ -1502,9 +1604,12 @@ fn failure_key(cmd: &str, err: &str) -> String {
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with("..."))
         .unwrap_or("");
-    format!("{}::{}", command_key(cmd), one_line_clip(first, 60).trim_end_matches('…'))
+    format!(
+        "{}::{}",
+        command_key(cmd),
+        one_line_clip(first, 60).trim_end_matches('…')
+    )
 }
-
 
 /// One-line, length-capped label for a (possibly multi-line) command or argument.
 pub fn one_line_clip(s: &str, max_chars: usize) -> String {
@@ -1526,7 +1631,7 @@ fn clip_head_tail(s: &str, max_chars: usize) -> String {
     let half = max_chars / 2;
     let mut head = String::new();
     let mut hi = 0;
-    while hi < lines.len() && head.len() + lines[hi].len() + 1 <= half {
+    while hi < lines.len() && head.len() + lines[hi].len() < half {
         head.push_str(lines[hi]);
         head.push('\n');
         hi += 1;
@@ -1534,7 +1639,7 @@ fn clip_head_tail(s: &str, max_chars: usize) -> String {
     let mut tail: Vec<&str> = Vec::new();
     let mut tail_len = 0;
     let mut ti = lines.len();
-    while ti > hi && tail_len + lines[ti - 1].len() + 1 <= half {
+    while ti > hi && tail_len + lines[ti - 1].len() < half {
         ti -= 1;
         tail_len += lines[ti].len() + 1;
         tail.push(lines[ti]);
@@ -1578,11 +1683,18 @@ pub fn extract_call_hint(tc: &ToolCall) -> String {
 
 fn extract_read_target(tc: &ToolCall) -> Option<(String, Option<(u32, u32)>)> {
     let obj = tc.arguments.as_object()?;
-    let path = ["file_path", "filePath", "path", "Path", "AbsolutePath", "target_file"]
-        .iter()
-        .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))?
-        .trim()
-        .to_string();
+    let path = [
+        "file_path",
+        "filePath",
+        "path",
+        "Path",
+        "AbsolutePath",
+        "target_file",
+    ]
+    .iter()
+    .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))?
+    .trim()
+    .to_string();
     if path.is_empty() {
         return None;
     }
@@ -1648,7 +1760,12 @@ fn extract_edit_targets(tc: &ToolCall) -> Vec<(String, Option<String>)> {
 
 fn extract_patch_paths(patch: &str, out: &mut Vec<(String, Option<String>)>) {
     for line in patch.lines() {
-        for prefix in ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "+++ b/"] {
+        for prefix in [
+            "*** Update File: ",
+            "*** Add File: ",
+            "*** Delete File: ",
+            "+++ b/",
+        ] {
             if let Some(rest) = line.strip_prefix(prefix) {
                 let p = rest.trim();
                 if !p.is_empty() && p != "/dev/null" {
@@ -1675,9 +1792,9 @@ fn extract_shell_read_hint(cmd: &str) -> Option<(String, Option<(u32, u32)>)> {
         let path = parts.next()?;
         if !path.starts_with('-') && (path.contains('/') || path.contains('.')) {
             let clean = range_token.trim_end_matches('p');
-            let range = clean.split_once(',').and_then(|(a, b)| {
-                Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))
-            });
+            let range = clean
+                .split_once(',')
+                .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)));
             return Some((path.to_string(), range));
         }
     }
@@ -1691,11 +1808,11 @@ pub fn merge_line_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     ranges.sort_unstable();
     let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
     for (start, end) in ranges {
-        if let Some(last) = merged.last_mut() {
-            if start <= last.1.saturating_add(1) {
-                last.1 = last.1.max(end);
-                continue;
-            }
+        if let Some(last) = merged.last_mut()
+            && start <= last.1.saturating_add(1)
+        {
+            last.1 = last.1.max(end);
+            continue;
         }
         merged.push((start, end));
     }
@@ -1944,7 +2061,7 @@ fn summarize_older_assistant_text(text: &str, max_bytes: usize) -> String {
         if l.is_empty() {
             continue;
         }
-        if out.len() + l.len() + 1 <= max_bytes {
+        if out.len() + l.len() < max_bytes {
             out.push_str(l);
             out.push('\n');
         } else {
@@ -2136,8 +2253,15 @@ mod tests {
         assert_eq!(t, vec!["build.rs", "notes/log.txt", "out/list.txt"]);
         let py = "python3 - <<'E'\np='src/cli.rs'\ns=open(p).read()\nopen(p,'w').write(s)\nPath('README.md').write_text('x')\nE";
         let t = extract_shell_write_targets(py);
-        assert!(t.contains(&"src/cli.rs".to_string()) && t.contains(&"README.md".to_string()), "{:?}", t);
-        assert!(extract_shell_write_targets("sed -i '' 's/a/b/' src/lib.rs && cargo test").contains(&"src/lib.rs".to_string()));
+        assert!(
+            t.contains(&"src/cli.rs".to_string()) && t.contains(&"README.md".to_string()),
+            "{:?}",
+            t
+        );
+        assert!(
+            extract_shell_write_targets("sed -i '' 's/a/b/' src/lib.rs && cargo test")
+                .contains(&"src/lib.rs".to_string())
+        );
         assert!(extract_shell_write_targets("cargo test 2>&1 | head; echo $((3 > 2))").is_empty());
     }
 
@@ -2177,7 +2301,10 @@ mod tests {
 
     #[test]
     fn exit_code_detector_parses_all_harness_formats() {
-        assert_eq!(detect_exit_code("Command exited with code 101\n"), Some(101));
+        assert_eq!(
+            detect_exit_code("Command exited with code 101\n"),
+            Some(101)
+        );
         assert_eq!(detect_exit_code("output...\nExit code: 2\n"), Some(2));
         assert_eq!(detect_exit_code("Process exited with code 137"), Some(137));
         assert_eq!(detect_exit_code("all tests passed\n"), None);

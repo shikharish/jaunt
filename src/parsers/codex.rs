@@ -135,9 +135,8 @@ fn parse_line(line: &[u8]) -> Option<CodexRecord> {
                         .to_string();
                     let raw_arg = p.get("arguments").or_else(|| p.get("input"));
                     let arguments = match raw_arg {
-                        Some(Value::String(s)) => {
-                            serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({ "input": s }))
-                        }
+                        Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+                            .unwrap_or_else(|_| json!({ "input": s })),
                         Some(v) => v.clone(),
                         None => Value::Null,
                     };
@@ -174,10 +173,7 @@ fn parse_line(line: &[u8]) -> Option<CodexRecord> {
                         .and_then(|v| v.as_i64())
                         .map(|n| n as i32)
                         .or_else(|| parse_codex_exit_code(&output));
-                    let is_error = p
-                        .get("is_error")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false)
+                    let is_error = p.get("is_error").and_then(|v| v.as_bool()).unwrap_or(false)
                         || exit_code.is_some_and(|c| c != 0);
                     Some(CodexRecord::TurnItem {
                         timestamp,
@@ -276,16 +272,14 @@ fn extract_codex_text(val: Option<&Value>) -> String {
 
 fn parse_codex_exit_code(output: &str) -> Option<i32> {
     // Codex sometimes wraps tool output in JSON: {"output": "...", "metadata": {"exit_code": 1}}
-    if output.starts_with('{') {
-        if let Ok(v) = serde_json::from_str::<Value>(output) {
-            if let Some(code) = v
-                .get("metadata")
-                .and_then(|m| m.get("exit_code"))
-                .and_then(|c| c.as_i64())
-            {
-                return Some(code as i32);
-            }
-        }
+    if output.starts_with('{')
+        && let Ok(v) = serde_json::from_str::<Value>(output)
+        && let Some(code) = v
+            .get("metadata")
+            .and_then(|m| m.get("exit_code"))
+            .and_then(|c| c.as_i64())
+    {
+        return Some(code as i32);
     }
     crate::compact::detect_exit_code(output)
 }
@@ -311,23 +305,23 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                 git_branch,
                 timestamp,
             } => {
-                if let Some(id) = session_id {
-                    if !id.is_empty() {
-                        bundle.session_id = id;
-                    }
+                if let Some(id) = session_id
+                    && !id.is_empty()
+                {
+                    bundle.session_id = id;
                 }
-                if let Some(c) = cwd {
-                    if !c.is_empty() {
-                        bundle.cwd = PathBuf::from(c);
-                    }
+                if let Some(c) = cwd
+                    && !c.is_empty()
+                {
+                    bundle.cwd = PathBuf::from(c);
                 }
                 if let Some(b) = git_branch {
                     bundle.git_branch = Some(b);
                 }
-                if let Some(ts) = timestamp {
-                    if bundle.created_at.is_none() {
-                        bundle.created_at = Some(ts);
-                    }
+                if let Some(ts) = timestamp
+                    && bundle.created_at.is_none()
+                {
+                    bundle.created_at = Some(ts);
                 }
             }
             CodexRecord::TurnContext {
@@ -335,10 +329,11 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                 model,
                 timestamp,
             } => {
-                if let Some(c) = cwd {
-                    if bundle.cwd.as_os_str().is_empty() && !c.is_empty() {
-                        bundle.cwd = PathBuf::from(c);
-                    }
+                if let Some(c) = cwd
+                    && bundle.cwd.as_os_str().is_empty()
+                    && !c.is_empty()
+                {
+                    bundle.cwd = PathBuf::from(c);
                 }
                 if let Some(m) = model {
                     bundle.model = Some(m);
@@ -375,19 +370,20 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
                 }
                 // Unwrap JSON-encoded Codex shell outputs cleanly while preserving exit_code
                 for tr in &mut tool_results {
-                    if tr.content.starts_with('{') {
-                        if let Ok(v) = serde_json::from_str::<Value>(&tr.content) {
-                            if let Some(inner) = v.get("output").and_then(|s| s.as_str()) {
-                                tr.content = inner.to_string();
-                            }
-                        }
+                    if tr.content.starts_with('{')
+                        && let Ok(v) = serde_json::from_str::<Value>(&tr.content)
+                        && let Some(inner) = v.get("output").and_then(|s| s.as_str())
+                    {
+                        tr.content = inner.to_string();
                     }
                 }
                 // Deduplicate event_msg duplicates that mirror response_item messages
-                if let Some(last) = bundle.turns.last() {
-                    if last.role == role && !text.is_empty() && last.text == text {
-                        continue;
-                    }
+                if let Some(last) = bundle.turns.last()
+                    && last.role == role
+                    && !text.is_empty()
+                    && last.text == text
+                {
+                    continue;
                 }
                 let index = bundle.turns.len();
                 bundle.turns.push(Turn {
@@ -422,12 +418,11 @@ pub fn write(
                 .codex_sessions_dir
                 .clone()
                 .unwrap_or_else(|| PathBuf::from(".relay/sessions/codex"));
-            base.join(now.format("%Y/%m/%d").to_string())
-                .join(format!(
-                    "rollout-{}-{}.jsonl",
-                    now.format("%Y-%m-%dT%H-%M-%S"),
-                    new_session_id
-                ))
+            base.join(now.format("%Y/%m/%d").to_string()).join(format!(
+                "rollout-{}-{}.jsonl",
+                now.format("%Y-%m-%dT%H-%M-%S"),
+                new_session_id
+            ))
         }
     };
 
@@ -571,15 +566,15 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
             .unwrap_or_default();
 
         for line in head.split(|&b| b == b'\n').take(5) {
-            if let Ok(v) = serde_json::from_slice::<Value>(line) {
-                if let Some(p) = v.get("payload") {
-                    if let Some(id) = p.get("id").and_then(|s| s.as_str()) {
-                        session_id = id.to_string();
-                    }
-                    if let Some(c) = p.get("cwd").and_then(|s| s.as_str()) {
-                        cwd = Some(PathBuf::from(c));
-                        break;
-                    }
+            if let Ok(v) = serde_json::from_slice::<Value>(line)
+                && let Some(p) = v.get("payload")
+            {
+                if let Some(id) = p.get("id").and_then(|s| s.as_str()) {
+                    session_id = id.to_string();
+                }
+                if let Some(c) = p.get("cwd").and_then(|s| s.as_str()) {
+                    cwd = Some(PathBuf::from(c));
+                    break;
                 }
             }
         }

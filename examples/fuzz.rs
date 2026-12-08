@@ -10,10 +10,10 @@
 //!
 //!   cargo run --release --example fuzz -- fuzz <seed_dir> <cases> <rng_seed> <out.json>
 //!   cargo run --release --example fuzz -- corpus <list.txt> <out.json>
-use relay::compact::{compact_bundle, CompactOptions};
+use relay::compact::{CompactOptions, compact_bundle};
 use relay::ir::{ExportTarget, Harness, RelayBundle};
-use relay::parsers::{emit_session, parse_session_bytes, parse_session_file, HarnessRoots};
-use serde_json::{json, Value};
+use relay::parsers::{HarnessRoots, emit_session, parse_session_bytes, parse_session_file};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,11 @@ impl Rng {
         x
     }
     fn below(&mut self, n: usize) -> usize {
-        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
+        if n == 0 {
+            0
+        } else {
+            (self.next() % n as u64) as usize
+        }
     }
 }
 
@@ -46,7 +50,10 @@ const HARNESSES: [Harness; 5] = [
 ];
 
 fn all_targets() -> Vec<ExportTarget> {
-    let mut t: Vec<ExportTarget> = HARNESSES.iter().map(|h| ExportTarget::Harness(*h)).collect();
+    let mut t: Vec<ExportTarget> = HARNESSES
+        .iter()
+        .map(|h| ExportTarget::Harness(*h))
+        .collect();
     t.push(ExportTarget::Markdown);
     t.push(ExportTarget::Json);
     t
@@ -62,7 +69,9 @@ fn target_name(t: ExportTarget) -> String {
 
 fn out_path(dir: &Path, t: ExportTarget, tag: &str) -> PathBuf {
     match t {
-        ExportTarget::Harness(Harness::OpenCode) | ExportTarget::Json => dir.join(format!("{tag}.json")),
+        ExportTarget::Harness(Harness::OpenCode) | ExportTarget::Json => {
+            dir.join(format!("{tag}.json"))
+        }
         ExportTarget::Markdown => dir.join(format!("{tag}.md")),
         ExportTarget::Harness(Harness::Antigravity) => dir.join(tag).join("transcript.jsonl"),
         _ => dir.join(format!("{tag}.jsonl")),
@@ -106,7 +115,11 @@ fn pointers(v: &Value, prefix: String, out: &mut Vec<String>) {
     match v {
         Value::Object(m) => {
             for (k, c) in m {
-                pointers(c, format!("{}/{}", prefix, k.replace('~', "~0").replace('/', "~1")), out);
+                pointers(
+                    c,
+                    format!("{}/{}", prefix, k.replace('~', "~0").replace('/', "~1")),
+                    out,
+                );
             }
         }
         Value::Array(a) => {
@@ -125,10 +138,10 @@ fn json_mutate_line(line: &[u8], rng: &mut Rng) -> Option<Vec<u8>> {
     let p = ps[rng.below(ps.len())].clone();
     if rng.below(3) == 0 {
         // delete a key
-        if let Some((parent, key)) = p.rsplit_once('/') {
-            if let Some(Value::Object(m)) = v.pointer_mut(parent) {
-                m.remove(&key.replace("~1", "/").replace("~0", "~"));
-            }
+        if let Some((parent, key)) = p.rsplit_once('/')
+            && let Some(Value::Object(m)) = v.pointer_mut(parent)
+        {
+            m.remove(&key.replace("~1", "/").replace("~0", "~"));
         }
     } else if let Some(slot) = v.pointer_mut(&p) {
         *slot = random_value(rng);
@@ -166,7 +179,7 @@ fn mutate(seed: &[u8], other: &[u8], rng: &mut Rng) -> Vec<u8> {
                     }
                 }
             }
-            2 | 3 | 4 => {
+            2..=4 => {
                 let mut l = split_lines(&b);
                 if !l.is_empty() {
                     let i = rng.below(l.len());
@@ -187,7 +200,9 @@ fn mutate(seed: &[u8], other: &[u8], rng: &mut Rng) -> Vec<u8> {
             5 => {
                 let mut l = split_lines(&b);
                 let g = if rng.below(3) == 0 {
-                    (0..(1 + rng.below(200))).map(|_| rng.next() as u8).collect()
+                    (0..(1 + rng.below(200)))
+                        .map(|_| rng.next() as u8)
+                        .collect()
                 } else {
                     GARBAGE[rng.below(GARBAGE.len())].to_vec()
                 };
@@ -195,7 +210,7 @@ fn mutate(seed: &[u8], other: &[u8], rng: &mut Rng) -> Vec<u8> {
                 l.insert(i, g);
                 b = join_lines(&l);
             }
-            6 | 7 | 8 => {
+            6..=8 => {
                 // JSON-aware: change a value's type or drop a key on a random JSON line (or the whole doc)
                 let mut l = split_lines(&b);
                 if l.len() <= 2 {
@@ -215,7 +230,16 @@ fn mutate(seed: &[u8], other: &[u8], rng: &mut Rng) -> Vec<u8> {
                 b.splice(i..i, [0xC3u8, 0x28, 0xFF]);
             }
             10 => {
-                let s: Vec<u8> = b.iter().flat_map(|c| if *c == b'\n' { vec![b'\r', b'\n'] } else { vec![*c] }).collect();
+                let s: Vec<u8> = b
+                    .iter()
+                    .flat_map(|c| {
+                        if *c == b'\n' {
+                            vec![b'\r', b'\n']
+                        } else {
+                            vec![*c]
+                        }
+                    })
+                    .collect();
                 b = s;
             }
             11 => {
@@ -269,7 +293,9 @@ fn guard<T>(stats: &mut Stats, stage: &str, f: impl FnOnce() -> T) -> Option<T> 
         Err(_) => {
             *stats.panics.entry(stage.to_string()).or_default() += 1;
             if stats.panic_examples.len() < 12 {
-                stats.panic_examples.push(format!("{stage}: {}", LAST_PANIC.lock().unwrap()));
+                stats
+                    .panic_examples
+                    .push(format!("{stage}: {}", LAST_PANIC.lock().unwrap()));
             }
             None
         }
@@ -295,50 +321,72 @@ fn pairing(b: &RelayBundle, stats: &mut Stats) {
     // a call without a result is only legitimate in the very last turns (session stopped mid-call)
     let last_idx = b.turns.len().saturating_sub(2);
     let dangling_early = b.turns.iter().take(last_idx).any(|t| {
-        t.tool_calls.iter().any(|c| !c.id.is_empty() && !results.contains(c.id.as_str()))
+        t.tool_calls
+            .iter()
+            .any(|c| !c.id.is_empty() && !results.contains(c.id.as_str()))
     });
     if dangling_early {
         stats.dangling_calls_not_last += 1;
     }
 }
 
-fn check_bundle(bundle: &RelayBundle, rng: &mut Rng, tmp: &Path, roots: &HarnessRoots, stats: &mut Stats) {
+fn check_bundle(
+    bundle: &RelayBundle,
+    rng: &mut Rng,
+    tmp: &Path,
+    roots: &HarnessRoots,
+    stats: &mut Stats,
+) {
     let budget = 200 + rng.below(20_000);
-    let opts = CompactOptions { budget_tokens: budget, attach_git_diff: false, ..Default::default() };
-    let Some(c) = guard(stats, "compact", || compact_bundle(bundle, &opts)) else { return };
-    let tokens = c.compaction.as_ref().map(|r| r.compacted_tokens).unwrap_or(0);
+    let opts = CompactOptions {
+        budget_tokens: budget,
+        attach_git_diff: false,
+        ..Default::default()
+    };
+    let Some(c) = guard(stats, "compact", || compact_bundle(bundle, &opts)) else {
+        return;
+    };
+    let tokens = c
+        .compaction
+        .as_ref()
+        .map(|r| r.compacted_tokens)
+        .unwrap_or(0);
     if tokens > budget {
         stats.over_budget += 1;
         stats.max_over_budget_tokens = stats.max_over_budget_tokens.max(tokens - budget);
-        if stats.over_budget <= 8 {
-            if let Ok(dir) = std::env::var("FUZZ_KEEP_DIR") {
-                let _ = std::fs::create_dir_all(&dir);
-                let _ = std::fs::write(
-                    format!("{dir}/overbudget-{}-{}.json", budget, stats.cases),
-                    serde_json::to_vec(bundle).unwrap_or_default(),
-                );
-            }
+        if stats.over_budget <= 8
+            && let Ok(dir) = std::env::var("FUZZ_KEEP_DIR")
+        {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(
+                format!("{dir}/overbudget-{}-{}.json", budget, stats.cases),
+                serde_json::to_vec(bundle).unwrap_or_default(),
+            );
         }
     }
     pairing(&c, stats);
     if rng.below(20) == 0 {
         stats.determinism_checks += 1;
-        if let Some(c2) = guard(stats, "compact", || compact_bundle(bundle, &opts)) {
-            if serde_json::to_string(&c.turns).ok() != serde_json::to_string(&c2.turns).ok() {
-                stats.nondeterministic += 1;
-            }
+        if let Some(c2) = guard(stats, "compact", || compact_bundle(bundle, &opts))
+            && serde_json::to_string(&c.turns).ok() != serde_json::to_string(&c2.turns).ok()
+        {
+            stats.nondeterministic += 1;
         }
     }
     let targets = all_targets();
     let t = targets[rng.below(targets.len())];
     let p = out_path(tmp, t, &format!("case-{}", stats.cases));
-    let Some(res) = guard(stats, "emit", || emit_session(&c, t, Some(&p), roots)) else { return };
+    let Some(res) = guard(stats, "emit", || emit_session(&c, t, Some(&p), roots)) else {
+        return;
+    };
     let Ok(res) = res else {
         stats.emit_err += 1;
         return;
     };
     if t != ExportTarget::Markdown {
-        match guard(stats, "reparse", || parse_session_file(&res.output_path, None)) {
+        match guard(stats, "reparse", || {
+            parse_session_file(&res.output_path, None)
+        }) {
             Some(Ok(_)) => stats.reparse_ok += 1,
             Some(Err(_)) => stats.reparse_err += 1,
             None => {}
@@ -423,18 +471,39 @@ fn flatten(b: &RelayBundle) -> String {
 }
 
 fn norm(s: &str, n: usize) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(n).collect()
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(n)
+        .collect()
 }
 
 fn corpus(list: &Path, out: &Path) {
-    let paths: Vec<PathBuf> = std::fs::read_to_string(list).unwrap().lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+    let paths: Vec<PathBuf> = std::fs::read_to_string(list)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect();
     let tmp = std::env::temp_dir().join(format!("relay-corpus-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let roots = HarnessRoots::from_env_and_home();
     let mut stats = Stats::default();
     let budget = 12_000;
-    let opts = CompactOptions { budget_tokens: budget, attach_git_diff: false, ..Default::default() };
-    let chain = [Harness::ClaudeCode, Harness::Codex, Harness::Pi, Harness::OpenCode, Harness::Antigravity, Harness::ClaudeCode];
+    let opts = CompactOptions {
+        budget_tokens: budget,
+        attach_git_diff: false,
+        ..Default::default()
+    };
+    let chain = [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::Pi,
+        Harness::OpenCode,
+        Harness::Antigravity,
+        Harness::ClaudeCode,
+    ];
     let mut per_target_fail: BTreeMap<String, u64> = BTreeMap::new();
     let mut hop_over_budget = vec![0u64; chain.len()];
     let mut hop_goal_kept = vec![0u64; chain.len()];
@@ -454,14 +523,26 @@ fn corpus(list: &Path, out: &Path) {
             continue;
         };
         stats.parse_ok += 1;
-        let Some(c0) = guard(&mut stats, "compact", || compact_bundle(&raw, &opts)) else { continue };
+        let Some(c0) = guard(&mut stats, "compact", || compact_bundle(&raw, &opts)) else {
+            continue;
+        };
         pairing(&c0, &mut stats);
         // single hop into every format
         for t in all_targets() {
             let op = out_path(&tmp, t, &format!("s{i}-{}", target_name(t)));
-            let ok = match guard(&mut stats, "emit", || emit_session(&c0, t, Some(&op), &roots)) {
-                Some(Ok(r)) => t == ExportTarget::Markdown
-                    || matches!(guard(&mut stats, "reparse", || parse_session_file(&r.output_path, None)), Some(Ok(_))),
+            let ok = match guard(&mut stats, "emit", || {
+                emit_session(&c0, t, Some(&op), &roots)
+            }) {
+                Some(Ok(r)) => {
+                    t == ExportTarget::Markdown
+                        || matches!(
+                            guard(&mut stats, "reparse", || parse_session_file(
+                                &r.output_path,
+                                None
+                            )),
+                            Some(Ok(_))
+                        )
+                }
                 _ => false,
             };
             if !ok {
@@ -470,12 +551,23 @@ fn corpus(list: &Path, out: &Path) {
         }
         // multi-hop chain
         let goal = norm(&c0.state.current_goal, 60);
-        let files: Vec<String> = c0.state.files_edited.iter().map(|f| f.path.clone()).collect();
+        let files: Vec<String> = c0
+            .state
+            .files_edited
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
         let errs: Vec<String> = c0
             .state
             .failing_commands
             .iter()
-            .filter_map(|f| f.error_output.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| norm(l, 50)))
+            .filter_map(|f| {
+                f.error_output
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .map(|l| norm(l, 50))
+            })
             .collect();
         if !goal.is_empty() {
             goal_sessions += 1;
@@ -490,25 +582,41 @@ fn corpus(list: &Path, out: &Path) {
                 chain_ok = false;
                 break;
             };
-            let tok = c.compaction.as_ref().map(|r| r.compacted_tokens).unwrap_or(0);
+            let tok = c
+                .compaction
+                .as_ref()
+                .map(|r| r.compacted_tokens)
+                .unwrap_or(0);
             hop_tokens[h].push(tok);
             if tok > budget {
                 hop_over_budget[h] += 1;
             }
             let t = ExportTarget::Harness(*target);
             let op = out_path(&tmp, t, &format!("s{i}-hop{h}"));
-            let r = match guard(&mut stats, "emit", || emit_session(&c, t, Some(&op), &roots)) {
+            let r = match guard(&mut stats, "emit", || {
+                emit_session(&c, t, Some(&op), &roots)
+            }) {
                 Some(Ok(r)) => r,
                 other => {
-                    chain_failures.push(format!("session {i} hop {h} ({}): emit {:?}", target.slug(), other.map(|e| e.err().map(|x| x.to_string()))));
+                    chain_failures.push(format!(
+                        "session {i} hop {h} ({}): emit {:?}",
+                        target.slug(),
+                        other.map(|e| e.err().map(|x| x.to_string()))
+                    ));
                     chain_ok = false;
                     break;
                 }
             };
-            let next = match guard(&mut stats, "reparse", || parse_session_file(&r.output_path, None)) {
+            let next = match guard(&mut stats, "reparse", || {
+                parse_session_file(&r.output_path, None)
+            }) {
                 Some(Ok(b)) => b,
                 other => {
-                    chain_failures.push(format!("session {i} hop {h} ({}): reparse {:?}", target.slug(), other.map(|e| e.err().map(|x| x.to_string()))));
+                    chain_failures.push(format!(
+                        "session {i} hop {h} ({}): reparse {:?}",
+                        target.slug(),
+                        other.map(|e| e.err().map(|x| x.to_string()))
+                    ));
                     chain_ok = false;
                     break;
                 }
@@ -564,8 +672,15 @@ fn main() {
     }));
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("fuzz") => fuzz(Path::new(&args[2]), args[3].parse().unwrap(), args[4].parse().unwrap(), Path::new(&args[5])),
+        Some("fuzz") => fuzz(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[4].parse().unwrap(),
+            Path::new(&args[5]),
+        ),
         Some("corpus") => corpus(Path::new(&args[2]), Path::new(&args[3])),
-        _ => eprintln!("usage: fuzz fuzz <seed_dir> <cases> <rng_seed> <out.json> | fuzz corpus <list.txt> <out.json>"),
+        _ => eprintln!(
+            "usage: fuzz fuzz <seed_dir> <cases> <rng_seed> <out.json> | fuzz corpus <list.txt> <out.json>"
+        ),
     }
 }

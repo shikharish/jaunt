@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-08T15:57:06+0530",
+  "generated_at": "2026-12-08T17:25:03+0530",
   "results": [
     {
       "target": "claude",
       "harness_version": "2.1.337 (Claude Code)",
       "harness_exit": 0,
       "harness_reply_ok": true,
-      "native_file": "a2fb08c5-013f-4b9e-a1f7-caefb62e93a1.jsonl",
+      "native_file": "47f95f7d-fcaa-4420-8048-e6d64a4c5a61.jsonl",
       "parsed_turns": 5,
       "checks": {
         "user prompt": true,
@@ -21,7 +21,7 @@
       "harness_version": "codex-cli 0.174.0",
       "harness_exit": 0,
       "harness_reply_ok": true,
-      "native_file": "rollout-2026-12-08T15-57-02-01a25531-45fd-7b73-b67f-a2c0584b8dd3.jsonl",
+      "native_file": "rollout-2026-12-08T17-24-59-01a25581-cbd1-75d0-a7d0-b67c5c6d6f06.jsonl",
       "parsed_turns": 6,
       "checks": {
         "user prompt": true,
@@ -51,7 +51,7 @@
       "harness_version": "1.8.0",
       "harness_exit": 0,
       "harness_reply_ok": true,
-      "native_file": "2026-12-08T10-27-06-137Z_01a25531-5519-71e1-9205-1ad624c6884c.jsonl",
+      "native_file": "2026-12-08T11-55-03-745Z_01a25581-dcc0-71ed-aa40-8134feef6989.jsonl",
       "parsed_turns": 5,
       "checks": {
         "user prompt": true,

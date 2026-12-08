@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-const GOAL_TEXT: &str =
-    "Refactor the lock-free HTTP router in src/router.rs to eliminate Mutex contention and fix the E0382 lifetime compile error.";
+const GOAL_TEXT: &str = "Refactor the lock-free HTTP router in src/router.rs to eliminate Mutex contention and fix the E0382 lifetime compile error.";
 const DECISION_1: &str =
     "Decision: use an ArcSwap immutable radix trie instead of RwLock on the hot request path.";
 const DECISION_2: &str =
@@ -33,7 +32,11 @@ fn noisy_dump(label: &str, lines: usize) -> String {
 fn failing_cargo_stderr() -> String {
     let mut s = String::with_capacity(6144);
     for i in 1..=110 {
-        s.push_str(&format!("   Compiling dep_crate_{:03} v0.{}.0\n", i, i % 10));
+        s.push_str(&format!(
+            "   Compiling dep_crate_{:03} v0.{}.0\n",
+            i,
+            i % 10
+        ));
     }
     s.push_str(FAIL_STDERR);
     s.push('\n');
@@ -190,9 +193,13 @@ fn setup_bench_git_repo(root: &Path) {
         )
         .unwrap();
     }
-    fs::write(root.join("src/router.rs"), "pub struct Router { lock: Mutex<()> }\n").unwrap();
+    fs::write(
+        root.join("src/router.rs"),
+        "pub struct Router { lock: Mutex<()> }\n",
+    )
+    .unwrap();
     fs::write(root.join("src/server.rs"), "pub fn serve() {}\n").unwrap();
-    fs::write(root.join("assets/icon.bin"), &[0u8, 1, 2, 3, 255, 254]).unwrap();
+    fs::write(root.join("assets/icon.bin"), [0u8, 1, 2, 3, 255, 254]).unwrap();
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "init"]);
 
@@ -208,8 +215,12 @@ fn setup_bench_git_repo(root: &Path) {
         "pub struct Router { table: ArcSwap<RouteTable> }\n// dirty staged + unstaged wip\n",
     )
     .unwrap();
-    fs::write(root.join("assets/icon.bin"), &[0u8, 1, 2, 3, 99, 88, 77]).unwrap();
-    fs::write(root.join("src/wip_notes.txt"), "untracked benchmark scratch\n").unwrap();
+    fs::write(root.join("assets/icon.bin"), [0u8, 1, 2, 3, 99, 88, 77]).unwrap();
+    fs::write(
+        root.join("src/wip_notes.txt"),
+        "untracked benchmark scratch\n",
+    )
+    .unwrap();
 }
 
 fn main() {
@@ -277,12 +288,19 @@ fn main() {
             opts.budget_tokens = budget;
             opts.attach_git_diff = true;
             let c = compact_bundle(&p, &opts);
-            let _ = emit_session(&c, ExportTarget::Harness(Harness::Codex), Some(&out_path), &fake_roots).unwrap();
+            let _ = emit_session(
+                &c,
+                ExportTarget::Harness(Harness::Codex),
+                Some(&out_path),
+                &fake_roots,
+            )
+            .unwrap();
         }
 
         for _ in 0..runs {
             let t0 = Instant::now();
-            let parsed = parse_session_bytes(Harness::ClaudeCode, &data, Some(&input_path)).unwrap();
+            let parsed =
+                parse_session_bytes(Harness::ClaudeCode, &data, Some(&input_path)).unwrap();
             let t1 = Instant::now();
             let mut opts = CompactOptions::default();
             opts.budget_tokens = budget;
@@ -340,25 +358,45 @@ fn main() {
         // Automated Information-Retention Verification on re-parsed emitted Codex session!
         let reparsed = parse_session_file(&out_path, None).unwrap();
         let st = extract_state(&reparsed, false, 16_384);
-        let c_goal = st.current_goal.contains("src/router.rs") || st.original_goal.contains("src/router.rs");
-        let c_mod_files = st.files_edited.iter().any(|f| f.path.contains("src/router.rs"))
-            && st.files_edited.iter().any(|f| f.path.contains("src/server.rs"));
+        let c_goal =
+            st.current_goal.contains("src/router.rs") || st.original_goal.contains("src/router.rs");
+        let c_mod_files = st
+            .files_edited
+            .iter()
+            .any(|f| f.path.contains("src/router.rs"))
+            && st
+                .files_edited
+                .iter()
+                .any(|f| f.path.contains("src/server.rs"));
         let c_stderr = st
             .failing_commands
             .iter()
             .any(|f| f.error_output.contains(FAIL_STDERR) && f.error_output.contains(FAIL_PANIC));
         let c_decisions = st.decisions.iter().any(|d| d.text.contains("ArcSwap"))
-            && st.decisions.iter().any(|d| d.text.contains("Never allocate String headers"));
-        let c_todos = st.todos.iter().any(|t| !t.completed && t.text.contains("ArcSwap"));
+            && st
+                .decisions
+                .iter()
+                .any(|d| d.text.contains("Never allocate String headers"));
+        let c_todos = st
+            .todos
+            .iter()
+            .any(|t| !t.completed && t.text.contains("ArcSwap"));
         let c_git_diff = st
             .git_snapshot
             .as_ref()
             .is_some_and(|g| g.diff_hunks.contains("dirty staged + unstaged wip"));
 
-        let retained_checks = [c_goal, c_mod_files, c_stderr, c_decisions, c_todos, c_git_diff]
-            .into_iter()
-            .filter(|&b| b)
-            .count();
+        let retained_checks = [
+            c_goal,
+            c_mod_files,
+            c_stderr,
+            c_decisions,
+            c_todos,
+            c_git_diff,
+        ]
+        .into_iter()
+        .filter(|&b| b)
+        .count();
         let retention_ok = retained_checks == total_checks;
 
         let med_parse = round2(median(parse_ms_runs));
@@ -370,7 +408,8 @@ fn main() {
         } else {
             round2(median(cli_ms_runs))
         };
-        let throughput_mb_s = round2((data.len() as f64 / (1024.0 * 1024.0)) / (med_total / 1000.0));
+        let throughput_mb_s =
+            round2((data.len() as f64 / (1024.0 * 1024.0)) / (med_total / 1000.0));
 
         println!(
             "{:<14} {:>6.1}MB {:>7.2}ms {:>7.2}ms {:>7.2}ms {:>7.2}ms {:>8.2}ms {:>8.1}% {:>6}/{}",
@@ -427,7 +466,8 @@ fn main() {
             launch: false,
         };
         let t0 = Instant::now();
-        let manifest = create_fork(&repo_dir, Some(&fork_src_bundle), &f_opts, &fake_roots).unwrap();
+        let manifest =
+            create_fork(&repo_dir, Some(&fork_src_bundle), &f_opts, &fake_roots).unwrap();
         let elapsed = t0.elapsed().as_secs_f64() * 1000.0;
         fork_ms_runs.push(elapsed);
         cleanup_forks(&repo_dir, Some(&manifest.fork_id), false).unwrap();
@@ -468,10 +508,17 @@ fn main() {
     if let Some(parent) = out_json_path.parent() {
         fs::create_dir_all(parent).unwrap();
     }
-    fs::write(&out_json_path, serde_json::to_string_pretty(&results).unwrap()).unwrap();
+    fs::write(
+        &out_json_path,
+        serde_json::to_string_pretty(&results).unwrap(),
+    )
+    .unwrap();
     let _ = fs::remove_dir_all(&work_dir);
 
-    println!("\nSaved verified benchmark results to {}", out_json_path.display());
+    println!(
+        "\nSaved verified benchmark results to {}",
+        out_json_path.display()
+    );
 
     // Hard target assertions
     let ten_mb = &results["transcript_benchmarks"][2];
@@ -490,7 +537,9 @@ fn main() {
             item["workload"]
         );
         assert!(
-            item["critical_state_retention"]["passed"].as_bool().unwrap(),
+            item["critical_state_retention"]["passed"]
+                .as_bool()
+                .unwrap(),
             "critical state retention < 100% on {}",
             item["workload"]
         );

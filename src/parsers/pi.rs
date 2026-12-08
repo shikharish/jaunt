@@ -76,12 +76,15 @@ fn parse_line(line: &[u8]) -> Option<PiRecord> {
                 .get("model")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            let usage = msg.get("usage").and_then(|v| v.as_object()).map(|u| TurnUsage {
-                input_tokens: u.get("input").and_then(|v| v.as_u64()).unwrap_or(0),
-                output_tokens: u.get("output").and_then(|v| v.as_u64()).unwrap_or(0),
-                cache_read_tokens: u.get("cacheRead").and_then(|v| v.as_u64()).unwrap_or(0),
-                cache_write_tokens: u.get("cacheWrite").and_then(|v| v.as_u64()).unwrap_or(0),
-            });
+            let usage = msg
+                .get("usage")
+                .and_then(|v| v.as_object())
+                .map(|u| TurnUsage {
+                    input_tokens: u.get("input").and_then(|v| v.as_u64()).unwrap_or(0),
+                    output_tokens: u.get("output").and_then(|v| v.as_u64()).unwrap_or(0),
+                    cache_read_tokens: u.get("cacheRead").and_then(|v| v.as_u64()).unwrap_or(0),
+                    cache_write_tokens: u.get("cacheWrite").and_then(|v| v.as_u64()).unwrap_or(0),
+                });
 
             if role == Role::Tool {
                 let tool_call_id = msg
@@ -136,10 +139,10 @@ fn parse_line(line: &[u8]) -> Option<PiRecord> {
                         // (`preamble`, `tools`, `rules`, `docs`, `project_context`, `skills`).
                         if let Some(secs) = msg.get("sections").and_then(|v| v.as_object()) {
                             for sec_val in secs.values() {
-                                if let Some(st) = sec_val.as_str() {
-                                    if !st.is_empty() {
-                                        text_parts.push(st.to_string());
-                                    }
+                                if let Some(st) = sec_val.as_str()
+                                    && !st.is_empty()
+                                {
+                                    text_parts.push(st.to_string());
                                 }
                             }
                         }
@@ -172,8 +175,7 @@ fn parse_line(line: &[u8]) -> Option<PiRecord> {
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("tool")
                                     .to_string();
-                                let arguments =
-                                    io.get("arguments").cloned().unwrap_or(Value::Null);
+                                let arguments = io.get("arguments").cloned().unwrap_or(Value::Null);
                                 let raw_tokens = estimate_json_tokens(&arguments) + 4;
                                 let kind = ToolKind::classify(&name);
                                 tool_calls.push(ToolCall {
@@ -252,15 +254,15 @@ pub fn parse(bytes: &[u8], source_path: Option<&Path>) -> Result<RelayBundle> {
     for rec in records.into_iter().flatten() {
         match rec {
             PiRecord::Session { id, cwd, timestamp } => {
-                if let Some(i) = id {
-                    if !i.is_empty() {
-                        bundle.session_id = i;
-                    }
+                if let Some(i) = id
+                    && !i.is_empty()
+                {
+                    bundle.session_id = i;
                 }
-                if let Some(c) = cwd {
-                    if !c.is_empty() {
-                        bundle.cwd = PathBuf::from(c);
-                    }
+                if let Some(c) = cwd
+                    && !c.is_empty()
+                {
+                    bundle.cwd = PathBuf::from(c);
                 }
                 if let Some(ts) = timestamp {
                     bundle.created_at = Some(ts);
@@ -380,23 +382,23 @@ pub fn write(
 
     // 2. Preserve model_change header only for same-harness Pi sessions so cross-harness
     //    teleports (e.g. agy/codex -> pi) cleanly inherit Pi's configured default model.
-    if bundle.source_harness == Harness::Pi {
-        if let Some(ref model) = bundle.model {
-            let (provider, model_id) = match model.split_once('/') {
-                Some((p, m)) => (p, m),
-                None => ("anthropic", model.as_str()),
-            };
-            let id = short_id();
-            write_obj(&json!({
-                "type": "model_change",
-                "id": id,
-                "parentId": parent_id,
-                "timestamp": now_iso,
-                "provider": provider,
-                "modelId": model_id
-            }))?;
-            parent_id = Some(id);
-        }
+    if bundle.source_harness == Harness::Pi
+        && let Some(ref model) = bundle.model
+    {
+        let (provider, model_id) = match model.split_once('/') {
+            Some((p, m)) => (p, m),
+            None => ("anthropic", model.as_str()),
+        };
+        let id = short_id();
+        write_obj(&json!({
+            "type": "model_change",
+            "id": id,
+            "parentId": parent_id,
+            "timestamp": now_iso,
+            "provider": provider,
+            "modelId": model_id
+        }))?;
+        parent_id = Some(id);
     }
 
     // 3. messages (ensuring strict Pi 1.8+ usage/cost schema and valid toolCall -> toolResult pairing
@@ -429,7 +431,11 @@ pub fn write(
                     }))?;
                     parent_id = Some(id);
                 } else if !tr.content.trim().is_empty() {
-                    orphan_summaries.push(format!("[{} result]: {}", tr.tool_name, tr.content.trim()));
+                    orphan_summaries.push(format!(
+                        "[{} result]: {}",
+                        tr.tool_name,
+                        tr.content.trim()
+                    ));
                 }
             }
             prev_emitted_call_ids.clear();
@@ -455,7 +461,9 @@ pub fn write(
         let next_result_ids: std::collections::HashSet<&str> = bundle
             .turns
             .get(turn_idx + 1)
-            .filter(|nt| nt.role == Role::Tool || (!nt.tool_results.is_empty() && nt.text.is_empty()))
+            .filter(|nt| {
+                nt.role == Role::Tool || (!nt.tool_results.is_empty() && nt.text.is_empty())
+            })
             .map(|nt| {
                 nt.tool_results
                     .iter()
@@ -614,14 +622,14 @@ pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) 
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
 
-        if let Some(first_line) = head.split(|&b| b == b'\n').next() {
-            if let Ok(v) = serde_json::from_slice::<Value>(first_line) {
-                if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
-                    session_id = id.to_string();
-                }
-                if let Some(c) = v.get("cwd").and_then(|s| s.as_str()) {
-                    cwd = Some(PathBuf::from(c));
-                }
+        if let Some(first_line) = head.split(|&b| b == b'\n').next()
+            && let Ok(v) = serde_json::from_slice::<Value>(first_line)
+        {
+            if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
+                session_id = id.to_string();
+            }
+            if let Some(c) = v.get("cwd").and_then(|s| s.as_str()) {
+                cwd = Some(PathBuf::from(c));
             }
         }
 

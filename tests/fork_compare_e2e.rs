@@ -37,9 +37,21 @@ fn setup_dirty_git_repo() -> TempDir {
     fs::create_dir_all(root.join("assets")).unwrap();
     fs::create_dir_all(root.join("tests")).unwrap();
 
-    fs::write(root.join("src/router.rs"), "line1: base\nline2: old_mutex\nline3: end\n").unwrap();
-    fs::write(root.join("src/server.rs"), "pub fn port() -> u16 { 8080 }\n").unwrap();
-    fs::write(root.join("assets/logo.bin"), &[0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]).unwrap();
+    fs::write(
+        root.join("src/router.rs"),
+        "line1: base\nline2: old_mutex\nline3: end\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/server.rs"),
+        "pub fn port() -> u16 { 8080 }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("assets/logo.bin"),
+        [0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02],
+    )
+    .unwrap();
     fs::write(
         root.join("tests/check.sh"),
         "#!/bin/sh\ngrep -q 'FIXED_LOCKFREE' src/router.rs && test -f src/new_helper.rs\n",
@@ -51,7 +63,11 @@ fn setup_dirty_git_repo() -> TempDir {
 
     // Now create a realistic DIRTY checkpoint:
     // 1. Staged change to src/router.rs
-    fs::write(root.join("src/router.rs"), "line1: staged_header\nline2: old_mutex\nline3: end\n").unwrap();
+    fs::write(
+        root.join("src/router.rs"),
+        "line1: staged_header\nline2: old_mutex\nline3: end\n",
+    )
+    .unwrap();
     git(root, &["add", "src/router.rs"]);
 
     // 2. Overlapping UNSTAGED change to the SAME file src/router.rs!
@@ -64,14 +80,22 @@ fn setup_dirty_git_repo() -> TempDir {
     // 3. Binary file modification (unstaged, contains NUL bytes)
     fs::write(
         root.join("assets/logo.bin"),
-        &[0x89, 0x50, 0x4e, 0x47, 0x00, 0xFF, 0xFE, 0x42],
+        [0x89, 0x50, 0x4e, 0x47, 0x00, 0xFF, 0xFE, 0x42],
     )
     .unwrap();
 
     // 4. Nested untracked text file + untracked binary file
     fs::create_dir_all(root.join("docs/wip")).unwrap();
-    fs::write(root.join("docs/wip/notes.txt"), "untracked architectural notes\n").unwrap();
-    fs::write(root.join("assets/untracked.bin"), &[0x00, 0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
+    fs::write(
+        root.join("docs/wip/notes.txt"),
+        "untracked architectural notes\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("assets/untracked.bin"),
+        [0x00, 0xDE, 0xAD, 0xBE, 0xEF],
+    )
+    .unwrap();
 
     tmp
 }
@@ -99,7 +123,11 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
     c_opts.attach_git_diff = true;
     c_opts.budget_tokens = 5_000;
     let compacted = compact_bundle(&source_bundle, &c_opts);
-    let snap = compacted.state.git_snapshot.as_ref().expect("git snapshot missing");
+    let snap = compacted
+        .state
+        .git_snapshot
+        .as_ref()
+        .expect("git snapshot missing");
     assert!(snap.is_dirty);
     assert!(snap.binary_files.iter().any(|b| b.contains("logo.bin")));
     assert!(snap.diff_hunks.contains("wip_arcswap_buggy"));
@@ -185,10 +213,22 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
     assert!(cmp.slot_a.test_result.as_ref().unwrap().passed);
     assert!(!cmp.slot_b.test_result.as_ref().unwrap().passed);
     assert_eq!(cmp.recommended_winner.as_deref(), Some("claude_code"));
-    assert!(cmp.slot_a.files_touched_since_checkpoint.contains(&"src/router.rs".to_string()));
-    assert!(cmp.slot_a.files_touched_since_checkpoint.contains(&"src/new_helper.rs".to_string()));
+    assert!(
+        cmp.slot_a
+            .files_touched_since_checkpoint
+            .contains(&"src/router.rs".to_string())
+    );
+    assert!(
+        cmp.slot_a
+            .files_touched_since_checkpoint
+            .contains(&"src/new_helper.rs".to_string())
+    );
     // Untouched dirty file `assets/logo.bin` should NOT be reported as touched since checkpoint!
-    assert!(!cmp.slot_a.files_touched_since_checkpoint.contains(&"assets/logo.bin".to_string()));
+    assert!(
+        !cmp.slot_a
+            .files_touched_since_checkpoint
+            .contains(&"assets/logo.bin".to_string())
+    );
 
     // 4. Apply winner back into primary working tree atomically!
     let applied = apply_winner(root, Some(&manifest.fork_id), "claude_code").unwrap();
@@ -210,7 +250,10 @@ fn dirty_worktree_fork_compare_apply_cleanup_end_to_end() {
         .current_dir(root)
         .status()
         .unwrap();
-    assert!(check_status.success(), "primary repo tests should pass after --apply!");
+    assert!(
+        check_status.success(),
+        "primary repo tests should pass after --apply!"
+    );
 
     // 5. Clean up fork worktrees & branches
     let clean = cleanup_forks(root, Some(&manifest.fork_id), false).unwrap();
@@ -229,7 +272,11 @@ fn cli_binary_smoke_tests_all_commands() {
 
     // Put a synthetic Claude Code session into fake claude store
     let src_session = fake_home.path().join("session.jsonl");
-    fs::write(&src_session, generate_synthetic_session(Harness::ClaudeCode, root)).unwrap();
+    fs::write(
+        &src_session,
+        generate_synthetic_session(Harness::ClaudeCode, root),
+    )
+    .unwrap();
 
     let run_cli = |args: &[&str]| -> std::process::Output {
         Command::new(bin)
@@ -247,19 +294,31 @@ fn cli_binary_smoke_tests_all_commands() {
 
     // 1. relay doctor & alias `relay doctors`
     let doc = run_cli(&["doctors", "--json"]);
-    assert!(doc.status.success(), "stderr: {}", String::from_utf8_lossy(&doc.stderr));
+    assert!(
+        doc.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&doc.stderr)
+    );
     let doc_json: serde_json::Value = serde_json::from_slice(&doc.stdout).unwrap();
     assert_eq!(doc_json.as_array().unwrap().len(), 5);
 
     // 2. relay inspect & alias `relay stats`
     let insp = run_cli(&["stats", src_session.to_str().unwrap(), "--json"]);
-    assert!(insp.status.success(), "stderr: {}", String::from_utf8_lossy(&insp.stderr));
+    assert!(
+        insp.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&insp.stderr)
+    );
     let insp_json: serde_json::Value = serde_json::from_slice(&insp.stdout).unwrap();
     assert!(insp_json["stats"]["total"].as_u64().unwrap() > 5000);
 
     // 3. relay watch --once --json
     let w = run_cli(&["watch", src_session.to_str().unwrap(), "--once", "--json"]);
-    assert!(w.status.success(), "stderr: {}", String::from_utf8_lossy(&w.stderr));
+    assert!(
+        w.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&w.stderr)
+    );
     let w_json: serde_json::Value = serde_json::from_slice(&w.stdout).unwrap();
     assert_eq!(w_json["harness"], "claude_code");
 
@@ -273,14 +332,22 @@ fn cli_binary_smoke_tests_all_commands() {
         "4000",
         "--json",
     ]);
-    assert!(tp.status.success(), "stderr: {}", String::from_utf8_lossy(&tp.stderr));
+    assert!(
+        tp.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&tp.stderr)
+    );
     let tp_json: serde_json::Value = serde_json::from_slice(&tp.stdout).unwrap();
     assert_eq!(tp_json["target"], "codex");
     assert!(tp_json["compaction"]["reduction_pct"].as_f64().unwrap() >= 75.0);
 
     // 5. relay list --json should now discover the newly written Codex session automatically!
     let lst = run_cli(&["list", "--all", "--json"]);
-    assert!(lst.status.success(), "stderr: {}", String::from_utf8_lossy(&lst.stderr));
+    assert!(
+        lst.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&lst.stderr)
+    );
     let lst_json: serde_json::Value = serde_json::from_slice(&lst.stdout).unwrap();
     assert!(!lst_json.as_array().unwrap().is_empty());
 
@@ -293,22 +360,36 @@ fn cli_binary_smoke_tests_all_commands() {
         src_session.to_str().unwrap(),
         "--json",
     ]);
-    assert!(fk.status.success(), "stderr: {}", String::from_utf8_lossy(&fk.stderr));
+    assert!(
+        fk.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&fk.stderr)
+    );
     let fk_json: serde_json::Value = serde_json::from_slice(&fk.stdout).unwrap();
     let fork_id = fk_json["fork_id"].as_str().unwrap();
 
     let cmp = run_cli(&["compare", fork_id, "--json"]);
-    assert!(cmp.status.success(), "stderr: {}", String::from_utf8_lossy(&cmp.stderr));
+    assert!(
+        cmp.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&cmp.stderr)
+    );
 
     let cln = run_cli(&["cleanup", "--all", "--json"]);
-    assert!(cln.status.success(), "stderr: {}", String::from_utf8_lossy(&cln.stderr));
+    assert!(
+        cln.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&cln.stderr)
+    );
     let cln_json: serde_json::Value = serde_json::from_slice(&cln.stdout).unwrap();
     assert_eq!(cln_json["removed_worktrees"], 2);
 
     // Also test state extraction sanity directly
-    let parsed_codex =
-        relay::parsers::parse_session_file(Path::new(tp_json["emit"]["output_path"].as_str().unwrap()), None)
-            .unwrap();
+    let parsed_codex = relay::parsers::parse_session_file(
+        Path::new(tp_json["emit"]["output_path"].as_str().unwrap()),
+        None,
+    )
+    .unwrap();
     let st = extract_state(&parsed_codex, false, 8192);
     assert!(st.git_snapshot.is_some());
 
@@ -321,7 +402,11 @@ fn cli_binary_smoke_tests_all_commands() {
             src_session.to_str().unwrap(),
             "--launch",
             "--out",
-            fake_home.path().join("fallback-codex.jsonl").to_str().unwrap(),
+            fake_home
+                .path()
+                .join("fallback-codex.jsonl")
+                .to_str()
+                .unwrap(),
         ])
         .current_dir(root)
         .env("PATH", "/nonexistent")

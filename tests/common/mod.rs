@@ -4,13 +4,13 @@ use relay::ir::Harness;
 use serde_json::json;
 use std::path::Path;
 
-pub const GOAL_TEXT: &str =
-    "Refactor the lock-free HTTP router in src/router.rs to eliminate Mutex contention and fix the E0382 lifetime compile error.";
+pub const GOAL_TEXT: &str = "Refactor the lock-free HTTP router in src/router.rs to eliminate Mutex contention and fix the E0382 lifetime compile error.";
 pub const DECISION_1: &str =
     "Decision: use an ArcSwap immutable radix trie instead of RwLock on the hot request path.";
 pub const DECISION_2: &str =
     "Never allocate String headers during route matching; always borrow &str slices.";
-pub const TODO_OPEN_1: &str = "Add benchmark comparing radix lookup latency before and after ArcSwap";
+pub const TODO_OPEN_1: &str =
+    "Add benchmark comparing radix lookup latency before and after ArcSwap";
 pub const TODO_OPEN_2: &str = "Wire graceful drain timeout into src/server.rs shutdown path";
 pub const TODO_DONE_1: &str = "Replace legacy regex path matcher with static segment scanner";
 pub const FAIL_CMD: &str = "cargo test --workspace";
@@ -31,7 +31,11 @@ fn noisy_file_dump(file_label: &str, lines: usize) -> String {
 fn noisy_failing_cargo_output() -> String {
     let mut s = String::with_capacity(8192);
     for i in 1..=120 {
-        s.push_str(&format!("   Compiling dep_crate_{:03} v0.{}.0\n", i, i % 10));
+        s.push_str(&format!(
+            "   Compiling dep_crate_{:03} v0.{}.0\n",
+            i,
+            i % 10
+        ));
     }
     s.push_str("   Compiling hyper_router v0.4.0 (/workspace/demo-repo)\n");
     s.push_str(FAIL_STDERR_MARKER);
@@ -384,11 +388,14 @@ pub fn generate_large_transcript(target_bytes: usize, cwd: &Path) -> Vec<u8> {
     let big_grep = noisy_file_dump("search_hit", 90);
     let think_blob = noisy_thinking("cache invalidation invariants");
 
-    push_val(&mut out, json!({
-        "type": "user", "uuid": "u0", "parentUuid": null, "sessionId": sid,
-        "timestamp": "2026-12-08T01:00:00Z", "cwd": cwd_str, "gitBranch": "perf/zero-copy",
-        "message": { "role": "user", "content": GOAL_TEXT }
-    }));
+    push_val(
+        &mut out,
+        json!({
+            "type": "user", "uuid": "u0", "parentUuid": null, "sessionId": sid,
+            "timestamp": "2026-12-08T01:00:00Z", "cwd": cwd_str, "gitBranch": "perf/zero-copy",
+            "message": { "role": "user", "content": GOAL_TEXT }
+        }),
+    );
 
     let mut turn_num = 1usize;
     while out.len() < target_bytes {
@@ -396,59 +403,71 @@ pub fn generate_large_transcript(target_bytes: usize, cwd: &Path) -> Vec<u8> {
         let path = format!("src/mod_{:02}.rs", file_idx);
         let call_id = format!("tc_{}", turn_num);
         let offset = ((turn_num % 4) * 80) + 1;
-        push_val(&mut out, json!({
-            "type": "assistant", "uuid": format!("a{}", turn_num), "parentUuid": format!("u{}", turn_num - 1),
-            "sessionId": sid, "timestamp": "2026-12-08T01:01:00Z", "cwd": cwd_str,
-            "message": {
-                "role": "assistant", "model": "claude-opus-4-6",
-                "content": [
-                    { "type": "thinking", "thinking": think_blob },
-                    { "type": "text", "text": format!("Inspecting {} around line {} for lock contention.", path, offset) },
-                    { "type": "tool_use", "id": call_id, "name": "Read", "input": { "file_path": path, "offset": offset, "limit": 120 } },
-                    { "type": "tool_use", "id": format!("tg_{}", turn_num), "name": "Grep", "input": { "pattern": "RwLock" } }
-                ]
-            }
-        }));
-        push_val(&mut out, json!({
-            "type": "user", "uuid": format!("u{}", turn_num), "parentUuid": format!("a{}", turn_num),
-            "sessionId": sid, "timestamp": "2026-12-08T01:01:01Z", "cwd": cwd_str,
-            "message": {
-                "role": "user",
-                "content": [
-                    { "type": "tool_result", "tool_use_id": format!("tc_{}", turn_num), "content": big_read, "is_error": false },
-                    { "type": "tool_result", "tool_use_id": format!("tg_{}", turn_num), "content": big_grep, "is_error": false }
-                ]
-            }
-        }));
+        push_val(
+            &mut out,
+            json!({
+                "type": "assistant", "uuid": format!("a{}", turn_num), "parentUuid": format!("u{}", turn_num - 1),
+                "sessionId": sid, "timestamp": "2026-12-08T01:01:00Z", "cwd": cwd_str,
+                "message": {
+                    "role": "assistant", "model": "claude-opus-4-6",
+                    "content": [
+                        { "type": "thinking", "thinking": think_blob },
+                        { "type": "text", "text": format!("Inspecting {} around line {} for lock contention.", path, offset) },
+                        { "type": "tool_use", "id": call_id, "name": "Read", "input": { "file_path": path, "offset": offset, "limit": 120 } },
+                        { "type": "tool_use", "id": format!("tg_{}", turn_num), "name": "Grep", "input": { "pattern": "RwLock" } }
+                    ]
+                }
+            }),
+        );
+        push_val(
+            &mut out,
+            json!({
+                "type": "user", "uuid": format!("u{}", turn_num), "parentUuid": format!("a{}", turn_num),
+                "sessionId": sid, "timestamp": "2026-12-08T01:01:01Z", "cwd": cwd_str,
+                "message": {
+                    "role": "user",
+                    "content": [
+                        { "type": "tool_result", "tool_use_id": format!("tc_{}", turn_num), "content": big_read, "is_error": false },
+                        { "type": "tool_result", "tool_use_id": format!("tg_{}", turn_num), "content": big_grep, "is_error": false }
+                    ]
+                }
+            }),
+        );
         turn_num += 1;
     }
 
     // Final critical turns: decisions, edits, TODOs, failing cargo test
-    push_val(&mut out, json!({
-        "type": "assistant", "uuid": "a_final", "parentUuid": format!("u{}", turn_num - 1),
-        "sessionId": sid, "timestamp": "2026-12-08T01:15:00Z", "cwd": cwd_str,
-        "message": {
-            "role": "assistant", "model": "claude-opus-4-6",
-            "content": [
-                { "type": "text", "text": format!("Plan:\n- {DECISION_1}\n- {DECISION_2}\n- [ ] {TODO_OPEN_1}\n- [ ] {TODO_OPEN_2}\n") },
-                { "type": "tool_use", "id": "tc_edit_1", "name": "Edit", "input": { "file_path": "src/router.rs" } },
-                { "type": "tool_use", "id": "tc_edit_2", "name": "Edit", "input": { "file_path": "src/server.rs" } },
-                { "type": "tool_use", "id": "tc_fail", "name": "Bash", "input": { "command": FAIL_CMD } }
-            ]
-        }
-    }));
-    push_val(&mut out, json!({
-        "type": "user", "uuid": "u_final", "parentUuid": "a_final",
-        "sessionId": sid, "timestamp": "2026-12-08T01:15:05Z", "cwd": cwd_str,
-        "message": {
-            "role": "user",
-            "content": [
-                { "type": "tool_result", "tool_use_id": "tc_edit_1", "content": "ok", "is_error": false },
-                { "type": "tool_result", "tool_use_id": "tc_edit_2", "content": "ok", "is_error": false },
-                { "type": "tool_result", "tool_use_id": "tc_fail", "content": noisy_failing_cargo_output(), "is_error": true }
-            ]
-        }
-    }));
+    push_val(
+        &mut out,
+        json!({
+            "type": "assistant", "uuid": "a_final", "parentUuid": format!("u{}", turn_num - 1),
+            "sessionId": sid, "timestamp": "2026-12-08T01:15:00Z", "cwd": cwd_str,
+            "message": {
+                "role": "assistant", "model": "claude-opus-4-6",
+                "content": [
+                    { "type": "text", "text": format!("Plan:\n- {DECISION_1}\n- {DECISION_2}\n- [ ] {TODO_OPEN_1}\n- [ ] {TODO_OPEN_2}\n") },
+                    { "type": "tool_use", "id": "tc_edit_1", "name": "Edit", "input": { "file_path": "src/router.rs" } },
+                    { "type": "tool_use", "id": "tc_edit_2", "name": "Edit", "input": { "file_path": "src/server.rs" } },
+                    { "type": "tool_use", "id": "tc_fail", "name": "Bash", "input": { "command": FAIL_CMD } }
+                ]
+            }
+        }),
+    );
+    push_val(
+        &mut out,
+        json!({
+            "type": "user", "uuid": "u_final", "parentUuid": "a_final",
+            "sessionId": sid, "timestamp": "2026-12-08T01:15:05Z", "cwd": cwd_str,
+            "message": {
+                "role": "user",
+                "content": [
+                    { "type": "tool_result", "tool_use_id": "tc_edit_1", "content": "ok", "is_error": false },
+                    { "type": "tool_result", "tool_use_id": "tc_edit_2", "content": "ok", "is_error": false },
+                    { "type": "tool_result", "tool_use_id": "tc_fail", "content": noisy_failing_cargo_output(), "is_error": true }
+                ]
+            }
+        }),
+    );
 
     out
 }

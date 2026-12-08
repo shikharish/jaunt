@@ -133,12 +133,14 @@ pub fn create_fork(
             let h_staged = s.spawn(|| {
                 git_bytes(&repo_root, &["diff", "--cached", "--binary"]).unwrap_or_default()
             });
-            let h_unstaged = s.spawn(|| {
-                git_bytes(&repo_root, &["diff", "--binary"]).unwrap_or_default()
-            });
+            let h_unstaged =
+                s.spawn(|| git_bytes(&repo_root, &["diff", "--binary"]).unwrap_or_default());
             let h_untracked = s.spawn(|| {
-                git_bytes(&repo_root, &["ls-files", "--others", "--exclude-standard", "-z"])
-                    .unwrap_or_default()
+                git_bytes(
+                    &repo_root,
+                    &["ls-files", "--others", "--exclude-standard", "-z"],
+                )
+                .unwrap_or_default()
             });
             (
                 h_head.join().unwrap(),
@@ -178,7 +180,10 @@ pub fn create_fork(
         fs::write(fork_meta_dir.join("baseline-staged.patch"), &staged_patch)?;
     }
     if !unstaged_patch.is_empty() {
-        fs::write(fork_meta_dir.join("baseline-unstaged.patch"), &unstaged_patch)?;
+        fs::write(
+            fork_meta_dir.join("baseline-unstaged.patch"),
+            &unstaged_patch,
+        )?;
     }
 
     let wt_base = opts
@@ -370,14 +375,22 @@ fn apply_dirty_state_to_worktree(
 ) -> Result<()> {
     // 1. Apply staged patch to BOTH index and working tree
     if !staged_patch.is_empty() {
-        git_apply_stdin(wt_path, &["apply", "--binary", "--index", "--whitespace=nowarn"], staged_patch)
-            .context("failed to apply staged dirty edits into worktree")?;
+        git_apply_stdin(
+            wt_path,
+            &["apply", "--binary", "--index", "--whitespace=nowarn"],
+            staged_patch,
+        )
+        .context("failed to apply staged dirty edits into worktree")?;
     }
 
     // 2. Apply unstaged patch to working tree
     if !unstaged_patch.is_empty() {
-        git_apply_stdin(wt_path, &["apply", "--binary", "--whitespace=nowarn"], unstaged_patch)
-            .context("failed to apply unstaged dirty edits into worktree")?;
+        git_apply_stdin(
+            wt_path,
+            &["apply", "--binary", "--whitespace=nowarn"],
+            unstaged_patch,
+        )
+        .context("failed to apply unstaged dirty edits into worktree")?;
     }
 
     // 3. Copy all untracked non-ignored files byte-for-byte
@@ -390,9 +403,8 @@ fn apply_dirty_state_to_worktree(
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(&src, &dst).with_context(|| {
-            format!("failed to copy untracked file '{}' into worktree", rel)
-        })?;
+        fs::copy(&src, &dst)
+            .with_context(|| format!("failed to copy untracked file '{}' into worktree", rel))?;
     }
 
     Ok(())
@@ -606,9 +618,13 @@ fn run_test_command(cwd: &Path, slot_label: &str, cmd: &str) -> Result<TestRunSu
         let isolated = PathBuf::from(shared_target).join(format!("relay-slot-{}", slot_label));
         command.env("CARGO_TARGET_DIR", isolated);
     }
-    let out = command
-        .output()
-        .with_context(|| format!("failed to run test command '{}' in '{}'", cmd, cwd.display()))?;
+    let out = command.output().with_context(|| {
+        format!(
+            "failed to run test command '{}' in '{}'",
+            cmd,
+            cwd.display()
+        )
+    })?;
     let duration_ms = start.elapsed().as_millis();
     let exit_code = out.status.code().unwrap_or(-1);
     let passed = out.status.success();
@@ -640,13 +656,19 @@ fn pick_recommendation(a: &SlotComparison, b: &SlotComparison) -> (Option<String
             if ta.passed && !tb.passed {
                 return (
                     Some(a.label.clone()),
-                    format!("{} passed tests ({}ms) while {} failed (exit {})", a.label, ta.duration_ms, b.label, tb.exit_code),
+                    format!(
+                        "{} passed tests ({}ms) while {} failed (exit {})",
+                        a.label, ta.duration_ms, b.label, tb.exit_code
+                    ),
                 );
             }
             if tb.passed && !ta.passed {
                 return (
                     Some(b.label.clone()),
-                    format!("{} passed tests ({}ms) while {} failed (exit {})", b.label, tb.duration_ms, a.label, ta.exit_code),
+                    format!(
+                        "{} passed tests ({}ms) while {} failed (exit {})",
+                        b.label, tb.duration_ms, a.label, ta.exit_code
+                    ),
                 );
             }
             if ta.passed && tb.passed {
@@ -655,17 +677,29 @@ fn pick_recommendation(a: &SlotComparison, b: &SlotComparison) -> (Option<String
                 if churn_a < churn_b {
                     return (
                         Some(a.label.clone()),
-                        format!("both passed tests; {} has a tighter diff ({} vs {} lines)", a.label, churn_a, churn_b),
+                        format!(
+                            "both passed tests; {} has a tighter diff ({} vs {} lines)",
+                            a.label, churn_a, churn_b
+                        ),
                     );
                 } else if churn_b < churn_a {
                     return (
                         Some(b.label.clone()),
-                        format!("both passed tests; {} has a tighter diff ({} vs {} lines)", b.label, churn_b, churn_a),
+                        format!(
+                            "both passed tests; {} has a tighter diff ({} vs {} lines)",
+                            b.label, churn_b, churn_a
+                        ),
                     );
                 }
-                return (None, "tie: both passed tests with equal diff size".to_string());
+                return (
+                    None,
+                    "tie: both passed tests with equal diff size".to_string(),
+                );
             }
-            (None, "both candidates failed tests; inspect stderr before applying".to_string())
+            (
+                None,
+                "both candidates failed tests; inspect stderr before applying".to_string(),
+            )
         }
         _ => {
             let ca = a.files_touched_since_checkpoint.len();
@@ -730,7 +764,9 @@ pub fn apply_winner(
     let repo_root = &manifest.repo_root;
 
     // Verify primary HEAD still matches fork base_head (if user committed elsewhere, fail safely instead of clobbering!)
-    let current_head = git_stdout(repo_root, &["rev-parse", "HEAD"])?.trim().to_string();
+    let current_head = git_stdout(repo_root, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string();
     if current_head != manifest.base_head {
         bail!(
             "primary repo HEAD moved from {} to {} since fork was created; apply manually from branch '{}'",
@@ -741,7 +777,10 @@ pub fn apply_winner(
     }
 
     // 1. Capture winner's full tracked diff against base_head (includes any commits made on winner's branch too!)
-    let winner_diff = git_bytes(&winner.worktree_path, &["diff", &manifest.base_head, "--binary"])?;
+    let winner_diff = git_bytes(
+        &winner.worktree_path,
+        &["diff", &manifest.base_head, "--binary"],
+    )?;
     // 2. Capture winner's untracked non-ignored files
     let winner_untracked_raw = git_bytes(
         &winner.worktree_path,
@@ -763,30 +802,30 @@ pub fn apply_winner(
     let _ = git_stdout(repo_root, &["reset", "--mixed", "-q", "HEAD"]);
     let _ = git_stdout(repo_root, &["checkout", "--", "."]);
 
-    if !winner_diff.is_empty() {
-        if let Err(err) = git_apply_stdin(
+    if !winner_diff.is_empty()
+        && let Err(err) = git_apply_stdin(
             repo_root,
             &["apply", "--binary", "--whitespace=nowarn"],
             &winner_diff,
-        ) {
-            // Roll back primary working tree to pre-apply state
-            let _ = git_stdout(repo_root, &["checkout", "--", "."]);
-            if !backup_staged.is_empty() {
-                let _ = git_apply_stdin(
-                    repo_root,
-                    &["apply", "--binary", "--index", "--whitespace=nowarn"],
-                    &backup_staged,
-                );
-            }
-            if !backup_unstaged.is_empty() {
-                let _ = git_apply_stdin(
-                    repo_root,
-                    &["apply", "--binary", "--whitespace=nowarn"],
-                    &backup_unstaged,
-                );
-            }
-            return Err(err).context("failed to apply winner patch (primary working tree restored)");
+        )
+    {
+        // Roll back primary working tree to pre-apply state
+        let _ = git_stdout(repo_root, &["checkout", "--", "."]);
+        if !backup_staged.is_empty() {
+            let _ = git_apply_stdin(
+                repo_root,
+                &["apply", "--binary", "--index", "--whitespace=nowarn"],
+                &backup_staged,
+            );
         }
+        if !backup_unstaged.is_empty() {
+            let _ = git_apply_stdin(
+                repo_root,
+                &["apply", "--binary", "--whitespace=nowarn"],
+                &backup_unstaged,
+            );
+        }
+        return Err(err).context("failed to apply winner patch (primary working tree restored)");
     }
 
     // 5. Sync untracked files: copy winner's untracked files, remove baseline untracked files deleted by winner
@@ -834,11 +873,7 @@ pub fn apply_winner(
 }
 
 /// Remove one fork (or all forks when `all == true`) along with git worktrees and temporary branches.
-pub fn cleanup_forks(
-    repo_dir: &Path,
-    fork_id: Option<&str>,
-    all: bool,
-) -> Result<CleanupReport> {
+pub fn cleanup_forks(repo_dir: &Path, fork_id: Option<&str>, all: bool) -> Result<CleanupReport> {
     let repo_root = resolve_git_root(repo_dir)?;
     let forks_dir = repo_root.join(".relay/forks");
     if !forks_dir.exists() {
@@ -867,17 +902,17 @@ pub fn cleanup_forks(
     for id in target_ids {
         let meta_dir = forks_dir.join(&id);
         let manifest_path = meta_dir.join("manifest.json");
-        if let Ok(bytes) = fs::read(&manifest_path) {
-            if let Ok(m) = serde_json::from_slice::<ForkManifest>(&bytes) {
-                for slot in [&m.slot_a, &m.slot_b] {
-                    let (wt_rm, br_rm) =
-                        remove_worktree_and_branch(&repo_root, &slot.worktree_path, &slot.branch);
-                    if wt_rm {
-                        removed_worktrees += 1;
-                    }
-                    if br_rm {
-                        removed_branches += 1;
-                    }
+        if let Ok(bytes) = fs::read(&manifest_path)
+            && let Ok(m) = serde_json::from_slice::<ForkManifest>(&bytes)
+        {
+            for slot in [&m.slot_a, &m.slot_b] {
+                let (wt_rm, br_rm) =
+                    remove_worktree_and_branch(&repo_root, &slot.worktree_path, &slot.branch);
+                if wt_rm {
+                    removed_worktrees += 1;
+                }
+                if br_rm {
+                    removed_branches += 1;
                 }
             }
         }
@@ -895,12 +930,11 @@ pub fn cleanup_forks(
 
     // Update/clear latest pointer
     let latest_path = forks_dir.join("latest");
-    if latest_path.exists() {
-        if let Ok(cur) = fs::read_to_string(&latest_path) {
-            if removed_forks.iter().any(|r| r == cur.trim()) {
-                let _ = fs::remove_file(&latest_path);
-            }
-        }
+    if latest_path.exists()
+        && let Ok(cur) = fs::read_to_string(&latest_path)
+        && removed_forks.iter().any(|r| r == cur.trim())
+    {
+        let _ = fs::remove_file(&latest_path);
     }
 
     Ok(CleanupReport {

@@ -59,10 +59,14 @@ impl HarnessRoots {
                 .or_else(|| home.as_ref().map(|h| h.join(".codex/sessions"))),
             pi_sessions_dir: env_path("RELAY_PI_DIR")
                 .or_else(|| home.as_ref().map(|h| h.join(".pi/agent/sessions"))),
-            opencode_storage_dir: env_path("RELAY_OPENCODE_DIR")
-                .or_else(|| home.as_ref().map(|h| h.join(".local/share/opencode/storage"))),
-            agy_brain_dir: env_path("RELAY_AGY_DIR")
-                .or_else(|| home.as_ref().map(|h| h.join(".gemini/antigravity-cli/brain"))),
+            opencode_storage_dir: env_path("RELAY_OPENCODE_DIR").or_else(|| {
+                home.as_ref()
+                    .map(|h| h.join(".local/share/opencode/storage"))
+            }),
+            agy_brain_dir: env_path("RELAY_AGY_DIR").or_else(|| {
+                home.as_ref()
+                    .map(|h| h.join(".gemini/antigravity-cli/brain"))
+            }),
         }
     }
 
@@ -78,7 +82,9 @@ impl HarnessRoots {
 }
 
 fn env_path(key: &str) -> Option<PathBuf> {
-    std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 pub fn home_dir() -> Option<PathBuf> {
@@ -154,25 +160,31 @@ pub fn detect_harness(path: &Path, bytes: &[u8]) -> Result<Harness> {
     }
 
     // Try single-document JSON first (OpenCode or canonical RelayBundle JSON)
-    if path
+    if (path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-        || !bytes.contains(&b'\n')
+        || !bytes.contains(&b'\n'))
+        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(trimmed)
     {
-        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(trimmed) {
-            if val.get("info").is_some() && (val.get("messages").is_some() || val.get("projectID").is_some() || val.get("info").and_then(|i| i.get("sessionID").or_else(|| i.get("id"))).is_some()) {
-                return Ok(Harness::OpenCode);
-            }
-            if val.get("projectID").is_some() && val.get("directory").is_some() {
-                return Ok(Harness::OpenCode);
-            }
-            if val.get("schema_version").is_some() && val.get("source_harness").is_some() {
-                if let Some(h) = val.get("source_harness").and_then(|v| v.as_str()) {
-                    if let Ok(parsed) = h.parse::<Harness>() {
-                        return Ok(parsed);
-                    }
-                }
-            }
+        if val.get("info").is_some()
+            && (val.get("messages").is_some()
+                || val.get("projectID").is_some()
+                || val
+                    .get("info")
+                    .and_then(|i| i.get("sessionID").or_else(|| i.get("id")))
+                    .is_some())
+        {
+            return Ok(Harness::OpenCode);
+        }
+        if val.get("projectID").is_some() && val.get("directory").is_some() {
+            return Ok(Harness::OpenCode);
+        }
+        if val.get("schema_version").is_some()
+            && val.get("source_harness").is_some()
+            && let Some(h) = val.get("source_harness").and_then(|v| v.as_str())
+            && let Ok(parsed) = h.parse::<Harness>()
+        {
+            return Ok(parsed);
         }
     }
 
@@ -200,7 +212,10 @@ pub fn detect_harness(path: &Path, bytes: &[u8]) -> Result<Harness> {
                 "session" | "model_change" | "thinking_level_change" => {
                     return Ok(Harness::Pi);
                 }
-                "message" if obj.contains_key("parentId") || obj.get("message").and_then(|m| m.get("role")).is_some() => {
+                "message"
+                    if obj.contains_key("parentId")
+                        || obj.get("message").and_then(|m| m.get("role")).is_some() =>
+                {
                     return Ok(Harness::Pi);
                 }
                 "user" | "assistant" | "system" | "summary"
@@ -215,11 +230,15 @@ pub fn detect_harness(path: &Path, bytes: &[u8]) -> Result<Harness> {
             }
         }
         // Codex legacy / top-level payload
-        if obj.contains_key("record_type") || (obj.contains_key("payload") && obj.contains_key("timestamp")) {
+        if obj.contains_key("record_type")
+            || (obj.contains_key("payload") && obj.contains_key("timestamp"))
+        {
             return Ok(Harness::Codex);
         }
         // OpenCode JSON object
-        if obj.contains_key("projectID") || (obj.contains_key("info") && obj.contains_key("messages")) {
+        if obj.contains_key("projectID")
+            || (obj.contains_key("info") && obj.contains_key("messages"))
+        {
             return Ok(Harness::OpenCode);
         }
     }
@@ -265,16 +284,14 @@ pub fn parse_session_file(path: &Path, explicit_format: Option<Harness>) -> Resu
         && path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        && let Ok(mut bundle) = serde_json::from_slice::<RelayBundle>(&bytes)
+        && bundle.schema_version >= 1
     {
-        if let Ok(mut bundle) = serde_json::from_slice::<RelayBundle>(&bytes) {
-            if bundle.schema_version >= 1 {
-                bundle.source_path = Some(path.to_path_buf());
-                if bundle.stats.total == 0 && !bundle.turns.is_empty() {
-                    bundle.recompute_stats();
-                }
-                return Ok(bundle);
-            }
+        bundle.source_path = Some(path.to_path_buf());
+        if bundle.stats.total == 0 && !bundle.turns.is_empty() {
+            bundle.recompute_stats();
         }
+        return Ok(bundle);
     }
 
     let harness = match explicit_format {
@@ -422,7 +439,13 @@ pub fn file_mtime_epoch(path: &Path) -> (u64, u64) {
 pub fn encode_claude_project_dir(cwd: &Path) -> String {
     cwd.to_string_lossy()
         .chars()
-        .map(|c| if c == '/' || c == '\\' || c == '.' { '-' } else { c })
+        .map(|c| {
+            if c == '/' || c == '\\' || c == '.' {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -449,7 +472,12 @@ pub fn read_head_bytes(path: &Path, max_bytes: usize) -> Vec<u8> {
 }
 
 /// Walk directory recursively up to `max_depth`, collecting files matching predicate.
-pub fn walk_files(root: &Path, max_depth: usize, pred: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
+pub fn walk_files(
+    root: &Path,
+    max_depth: usize,
+    pred: &dyn Fn(&Path) -> bool,
+    out: &mut Vec<PathBuf>,
+) {
     walk_inner(root, 0, max_depth, pred, out);
 }
 

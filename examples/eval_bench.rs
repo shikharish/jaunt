@@ -66,18 +66,34 @@ fn noisy_thinking(topic: &str, steps: usize) -> String {
     s
 }
 
-fn setup_repo(root: &Path, files: &[(&str, &str)], dirty_edits: &[(&str, &str)], untracked: Option<(&str, &str)>) {
+fn setup_repo(
+    root: &Path,
+    files: &[(&str, &str)],
+    dirty_edits: &[(&str, &str)],
+    untracked: Option<(&str, &str)>,
+) {
     fs::create_dir_all(root).unwrap();
     let git = |args: &[&str]| {
-        let out = Command::new("git").args(args).current_dir(root).output().unwrap();
-        assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
     };
     git(&["init", "-q", "-b", "main"]);
     git(&["config", "user.email", "eval@example.com"]);
     git(&["config", "user.name", "Relay Eval"]);
     for (rel, content) in files {
         let p = root.join(rel);
-        if let Some(par) = p.parent() { fs::create_dir_all(par).unwrap(); }
+        if let Some(par) = p.parent() {
+            fs::create_dir_all(par).unwrap();
+        }
         fs::write(p, content).unwrap();
     }
     git(&["add", "."]);
@@ -85,12 +101,16 @@ fn setup_repo(root: &Path, files: &[(&str, &str)], dirty_edits: &[(&str, &str)],
 
     for (rel, content) in dirty_edits {
         let p = root.join(rel);
-        if let Some(par) = p.parent() { fs::create_dir_all(par).unwrap(); }
+        if let Some(par) = p.parent() {
+            fs::create_dir_all(par).unwrap();
+        }
         fs::write(p, content).unwrap();
     }
     if let Some((rel, content)) = untracked {
         let p = root.join(rel);
-        if let Some(par) = p.parent() { fs::create_dir_all(par).unwrap(); }
+        if let Some(par) = p.parent() {
+            fs::create_dir_all(par).unwrap();
+        }
         fs::write(p, content).unwrap();
     }
 }
@@ -119,8 +139,26 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
             ),
         ];
         for (u, a) in pairs {
-            turns_spec.push(Turn { index: turns_spec.len(), role: Role::User, timestamp: None, text: u, thinking: None, tool_calls: vec![], tool_results: vec![], usage: None });
-            turns_spec.push(Turn { index: turns_spec.len(), role: Role::Assistant, timestamp: None, text: a, thinking: None, tool_calls: vec![], tool_results: vec![], usage: None });
+            turns_spec.push(Turn {
+                index: turns_spec.len(),
+                role: Role::User,
+                timestamp: None,
+                text: u,
+                thinking: None,
+                tool_calls: vec![],
+                tool_results: vec![],
+                usage: None,
+            });
+            turns_spec.push(Turn {
+                index: turns_spec.len(),
+                role: Role::Assistant,
+                timestamp: None,
+                text: a,
+                thinking: None,
+                tool_calls: vec![],
+                tool_results: vec![],
+                usage: None,
+            });
         }
         return serialize_as_harness(sc.src_harness, &turns_spec, &cwd, sc.id, false);
     }
@@ -157,7 +195,10 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
         index: 2,
         role: Role::Assistant,
         timestamp: Some("2026-12-08T01:00:20Z".into()),
-        text: format!("Reading `{}` and making the initial refactor in `{}`.", sc.early_read_file, sc.modified_files[0]),
+        text: format!(
+            "Reading `{}` and making the initial refactor in `{}`.",
+            sc.early_read_file, sc.modified_files[0]
+        ),
         thinking: Some(noisy_thinking(sc.id, 35)),
         tool_calls: vec![
             relay::ir::ToolCall {
@@ -330,15 +371,23 @@ fn build_scenario_bytes(sc: &Scenario, repo: &Path) -> Vec<u8> {
         noisy_fail.push_str(&format!("   Running check_{:03} ... ok\n", i));
     }
     noisy_fail.push_str(sc.failing_stderr_marker);
-    noisy_fail.push_str("\ntest result: FAILED. 110 passed; 1 failed\nCommand exited with code 1\n");
+    noisy_fail
+        .push_str("\ntest result: FAILED. 110 passed; 1 failed\nCommand exited with code 1\n");
 
-    let second_file = sc.modified_files.last().copied().unwrap_or(sc.modified_files[0]);
+    let second_file = sc
+        .modified_files
+        .last()
+        .copied()
+        .unwrap_or(sc.modified_files[0]);
     let fa = turns_spec.len();
     turns_spec.push(Turn {
         index: fa,
         role: Role::Assistant,
         timestamp: Some("2026-12-08T01:20:00Z".into()),
-        text: format!("Applied edit to `{}` and running test suite now.", second_file),
+        text: format!(
+            "Applied edit to `{}` and running test suite now.",
+            second_file
+        ),
         thinking: Some(noisy_thinking("final verification", 28)),
         tool_calls: vec![
             relay::ir::ToolCall {
@@ -415,7 +464,13 @@ fn serialize_as_harness(
         std::process::id(),
         harness.file_extension()
     ));
-    let _ = emit_session(&b, ExportTarget::Harness(harness), Some(&tmp), &HarnessRoots::default()).unwrap();
+    let _ = emit_session(
+        &b,
+        ExportTarget::Harness(harness),
+        Some(&tmp),
+        &HarnessRoots::default(),
+    )
+    .unwrap();
     let mut bytes = fs::read(&tmp).unwrap();
     let _ = fs::remove_file(&tmp);
     if corrupt_tail && harness != Harness::OpenCode {
@@ -484,7 +539,12 @@ fn naive_tail_truncate(raw: &RelayBundle, budget: usize) -> RelayBundle {
     out
 }
 
-fn score_bundle(sc: &Scenario, bundle: &RelayBundle, orig_tokens: usize, latency_ms: f64) -> EvalScores {
+fn score_bundle(
+    sc: &Scenario,
+    bundle: &RelayBundle,
+    orig_tokens: usize,
+    latency_ms: f64,
+) -> EvalScores {
     let corpus = flatten_bundle_corpus(bundle);
     let tokens = bundle.stats.total;
     let reduction_pct = if orig_tokens > 0 {
@@ -503,7 +563,12 @@ fn score_bundle(sc: &Scenario, bundle: &RelayBundle, orig_tokens: usize, latency
     let implicit_decision = corpus.contains(sc.implicit_decision);
 
     let checks: Vec<bool> = if sc.is_tiny_chat {
-        vec![early_constraint, explicit_decision, failing_stderr, open_todo]
+        vec![
+            early_constraint,
+            explicit_decision,
+            failing_stderr,
+            open_todo,
+        ]
     } else {
         vec![
             early_constraint,
@@ -626,7 +691,10 @@ fn main() {
             early_constraint: "Always use CREATE INDEX CONCURRENTLY so writes are never blocked",
             explicit_decision: "Split nullable backfill and NOT VALID constraint into two migrations",
             implicit_decision: "Go ahead with the second batch size you mentioned.",
-            modified_files: &["migrations/0042_backfill.sql", "migrations/0043_constraint.sql"],
+            modified_files: &[
+                "migrations/0042_backfill.sql",
+                "migrations/0043_constraint.sql",
+            ],
             early_read_file: "schema/orders.sql",
             failing_stderr_marker: "ERROR: canceling statement due to lock timeout on relation orders",
             open_todo_marker: "Run VALIDATE CONSTRAINT in post-deploy migration",
@@ -697,7 +765,11 @@ fn main() {
             let f1 = sc.modified_files.last().copied().unwrap();
             setup_repo(
                 &repo,
-                &[(f0, "base_v1\n"), (f1, "base_v1\n"), (sc.early_read_file, "base_read\n")],
+                &[
+                    (f0, "base_v1\n"),
+                    (f1, "base_v1\n"),
+                    (sc.early_read_file, "base_read\n"),
+                ],
                 &[(f0, &format!("base_v1\n// {}\n", sc.dirty_diff_marker))],
                 Some(("notes.tmp", "untracked wip\n")),
             );
@@ -710,17 +782,43 @@ fn main() {
         // Strategy 1: Raw Copy (emit raw turns into target without compaction or git diff)
         let t0 = Instant::now();
         let raw_out_file = work.join(format!("{}_raw.{}", sc.id, sc.dst_harness.file_extension()));
-        emit_session(&parsed, ExportTarget::Harness(sc.dst_harness), Some(&raw_out_file), &roots).unwrap();
+        emit_session(
+            &parsed,
+            ExportTarget::Harness(sc.dst_harness),
+            Some(&raw_out_file),
+            &roots,
+        )
+        .unwrap();
         let raw_reparsed = parse_session_file(&raw_out_file, None).unwrap();
-        let raw_sc = score_bundle(sc, &raw_reparsed, orig_tokens, t0.elapsed().as_secs_f64() * 1000.0);
+        let raw_sc = score_bundle(
+            sc,
+            &raw_reparsed,
+            orig_tokens,
+            t0.elapsed().as_secs_f64() * 1000.0,
+        );
 
         // Strategy 2: Naive Tail Truncation to same `--budget`
         let t1 = Instant::now();
         let tail_bundle = naive_tail_truncate(&parsed, sc.budget);
-        let tail_out_file = work.join(format!("{}_tail.{}", sc.id, sc.dst_harness.file_extension()));
-        emit_session(&tail_bundle, ExportTarget::Harness(sc.dst_harness), Some(&tail_out_file), &roots).unwrap();
+        let tail_out_file = work.join(format!(
+            "{}_tail.{}",
+            sc.id,
+            sc.dst_harness.file_extension()
+        ));
+        emit_session(
+            &tail_bundle,
+            ExportTarget::Harness(sc.dst_harness),
+            Some(&tail_out_file),
+            &roots,
+        )
+        .unwrap();
         let tail_reparsed = parse_session_file(&tail_out_file, None).unwrap();
-        let tail_sc = score_bundle(sc, &tail_reparsed, orig_tokens, t1.elapsed().as_secs_f64() * 1000.0);
+        let tail_sc = score_bundle(
+            sc,
+            &tail_reparsed,
+            orig_tokens,
+            t1.elapsed().as_secs_f64() * 1000.0,
+        );
 
         // Strategy 3: `relay` deterministic compaction + live git diff + native target emit -> re-parse
         let t2 = Instant::now();
@@ -728,8 +826,18 @@ fn main() {
         opts.budget_tokens = sc.budget;
         opts.attach_git_diff = !sc.is_tiny_chat;
         let compacted = compact_bundle(&parsed, &opts);
-        let relay_out_file = work.join(format!("{}_relay.{}", sc.id, sc.dst_harness.file_extension()));
-        emit_session(&compacted, ExportTarget::Harness(sc.dst_harness), Some(&relay_out_file), &roots).unwrap();
+        let relay_out_file = work.join(format!(
+            "{}_relay.{}",
+            sc.id,
+            sc.dst_harness.file_extension()
+        ));
+        emit_session(
+            &compacted,
+            ExportTarget::Harness(sc.dst_harness),
+            Some(&relay_out_file),
+            &roots,
+        )
+        .unwrap();
         let relay_ms = t2.elapsed().as_secs_f64() * 1000.0;
         let relay_reparsed = parse_session_file(&relay_out_file, None).unwrap();
         // Verify structured extraction also recovers state cleanly
@@ -751,7 +859,11 @@ fn main() {
             relay_sc.explicit_hits,
             relay_sc.explicit_total,
             relay_sc.reduction_pct,
-            if relay_sc.implicit_decision { "kept" } else { "MISSED" }
+            if relay_sc.implicit_decision {
+                "kept"
+            } else {
+                "MISSED"
+            }
         );
 
         if !sc.is_tiny_chat {
@@ -883,5 +995,8 @@ fn main() {
     }
     fs::write(&out_path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
     let _ = fs::remove_dir_all(&work);
-    println!("\nSaved head-to-head eval results to {}", out_path.display());
+    println!(
+        "\nSaved head-to-head eval results to {}",
+        out_path.display()
+    );
 }

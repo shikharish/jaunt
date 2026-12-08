@@ -124,9 +124,11 @@ fn all_25_cross_harness_round_trips_preserve_100pct_critical_state() {
 
     for &src_harness in &Harness::ALL {
         let raw_bytes = generate_synthetic_session(src_harness, &repo_dir);
-        let src_file = tmp
-            .path()
-            .join(format!("src_{}.{}", src_harness.slug(), src_harness.file_extension()));
+        let src_file = tmp.path().join(format!(
+            "src_{}.{}",
+            src_harness.slug(),
+            src_harness.file_extension()
+        ));
         fs::write(&src_file, &raw_bytes).unwrap();
 
         // 1. Auto-detect format accurately without hints
@@ -140,7 +142,10 @@ fn all_25_cross_harness_round_trips_preserve_100pct_critical_state() {
         // 2. Parse raw session
         let parsed = parse_session_file(&src_file, None).unwrap();
         assert_eq!(parsed.source_harness, src_harness);
-        assert!(parsed.stats.total > 10_000, "fixture should be realistically bloated");
+        assert!(
+            parsed.stats.total > 10_000,
+            "fixture should be realistically bloated"
+        );
 
         // 3. Deterministic zero-LLM compaction with strict budget
         let mut opts = CompactOptions::default();
@@ -192,7 +197,10 @@ fn all_25_cross_harness_round_trips_preserve_100pct_critical_state() {
             // Re-parse emitted native session
             let reparsed = parse_session_file(&out_file, None).unwrap();
             assert_eq!(reparsed.source_harness, dst_harness);
-            assert_eq!(reparsed.parse_warnings, 0, "[{label}] emitted file had parse warnings!");
+            assert_eq!(
+                reparsed.parse_warnings, 0,
+                "[{label}] emitted file had parse warnings!"
+            );
             assert_critical_state_retained(&reparsed, &label);
         }
     }
@@ -222,10 +230,19 @@ fn five_hop_teleport_chain_remains_lossless() {
         opts.attach_git_diff = false;
         let compacted = compact_bundle(&current, &opts);
 
-        let out_file = tmp
-            .path()
-            .join(format!("hop_{}_{}.{}", hop, target.slug(), target.file_extension()));
-        emit_session(&compacted, ExportTarget::Harness(target), Some(&out_file), &roots).unwrap();
+        let out_file = tmp.path().join(format!(
+            "hop_{}_{}.{}",
+            hop,
+            target.slug(),
+            target.file_extension()
+        ));
+        emit_session(
+            &compacted,
+            ExportTarget::Harness(target),
+            Some(&out_file),
+            &roots,
+        )
+        .unwrap();
 
         current = parse_session_file(&out_file, None).unwrap();
         assert_critical_state_retained(&current, &format!("hop {} ({})", hop, target.slug()));
@@ -322,7 +339,11 @@ fn opencode_directory_storage_tree_parses_messages_and_parts() {
     let state = extract_state(&bundle, false, 8192);
     assert!(state.current_goal.contains("src/router.rs"));
     assert_eq!(state.failing_commands.len(), 1);
-    assert!(state.failing_commands[0].error_output.contains(FAIL_STDERR_MARKER));
+    assert!(
+        state.failing_commands[0]
+            .error_output
+            .contains(FAIL_STDERR_MARKER)
+    );
 }
 
 #[test]
@@ -356,12 +377,24 @@ fn large_10mb_transcript_compacts_fast_with_high_reduction_and_100pct_retention(
 
     let reparsed = parse_session_file(&out_file, None).unwrap();
     let state = extract_state(&reparsed, false, 8192);
-    assert!(state.files_edited.iter().any(|f| f.path.contains("src/router.rs")));
-    assert!(state.files_edited.iter().any(|f| f.path.contains("src/server.rs")));
-    assert!(state
-        .failing_commands
-        .iter()
-        .any(|f| f.error_output.contains(FAIL_STDERR_MARKER)));
+    assert!(
+        state
+            .files_edited
+            .iter()
+            .any(|f| f.path.contains("src/router.rs"))
+    );
+    assert!(
+        state
+            .files_edited
+            .iter()
+            .any(|f| f.path.contains("src/server.rs"))
+    );
+    assert!(
+        state
+            .failing_commands
+            .iter()
+            .any(|f| f.error_output.contains(FAIL_STDERR_MARKER))
+    );
     assert!(state.decisions.iter().any(|d| d.text.contains("ArcSwap")));
     // Debug builds are slower than release, so just log timing here; strict <150ms verified on release bench!
     eprintln!(
@@ -462,8 +495,15 @@ fn nested_out_of_order_tool_calls_pair_correctly() {
     let parsed = parse_session_bytes(Harness::ClaudeCode, jsonl.as_bytes(), None).unwrap();
     let state = extract_state(&parsed, false, 4096);
     assert_eq!(state.failing_commands.len(), 1);
-    assert_eq!(state.failing_commands[0].command, "pytest tests/test_parser.py");
-    assert!(state.failing_commands[0].error_output.contains("AssertionError: bad token"));
+    assert_eq!(
+        state.failing_commands[0].command,
+        "pytest tests/test_parser.py"
+    );
+    assert!(
+        state.failing_commands[0]
+            .error_output
+            .contains("AssertionError: bad token")
+    );
     assert!(state.files_read.iter().any(|r| r.path == "src/parser.rs"));
     assert!(state.files_edited.iter().any(|e| e.path == "src/parser.rs"));
 }
@@ -501,7 +541,10 @@ fn pi_system_sections_and_agy_error_checkpoint_steps_parse_with_zero_warnings() 
 
     let pi_bundle = parse_session_bytes(Harness::Pi, pi_jsonl.as_bytes(), None).unwrap();
     assert_eq!(pi_bundle.parse_warnings, 0);
-    assert!(pi_bundle.stats.system > 0, "Pi system sections should be accounted in stats.system");
+    assert!(
+        pi_bundle.stats.system > 0,
+        "Pi system sections should be accounted in stats.system"
+    );
 
     let agy_jsonl = [
         serde_json::json!({"step_index":0,"source":"user","type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T01:00:00Z","content":"Debug socket leak"}),
@@ -533,14 +576,18 @@ fn huge_50mb_transcript_compacts_cleanly_without_oom() {
     let compacted = compact_bundle(&parsed, &opts);
     let rep = compacted.compaction.as_ref().unwrap();
     assert!(rep.reduction_pct >= 95.0);
-    assert!(compacted
-        .state
-        .failing_commands
-        .iter()
-        .any(|f| f.error_output.contains(FAIL_STDERR_MARKER)));
-    assert!(compacted
-        .state
-        .files_edited
-        .iter()
-        .any(|f| f.path.contains("src/router.rs")));
+    assert!(
+        compacted
+            .state
+            .failing_commands
+            .iter()
+            .any(|f| f.error_output.contains(FAIL_STDERR_MARKER))
+    );
+    assert!(
+        compacted
+            .state
+            .files_edited
+            .iter()
+            .any(|f| f.path.contains("src/router.rs"))
+    );
 }
