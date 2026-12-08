@@ -293,13 +293,88 @@ fn ingest_opencode_message(entry: &Value, bundle: &mut RelayBundle) {
     }
 }
 
+/// OpenCode identifier: `<prefix>_` + 12 hex chars of (ms * 0x1000 + counter) (bitwise-negated for
+/// descending ids such as sessions) + 14 random base62 chars. Mirrors OpenCode's `Identifier.create`,
+/// so message/part ids sort in creation order exactly like ids OpenCode makes itself.
+fn opencode_id(prefix: &str, descending: bool, ts_ms: i64, counter: u64) -> String {
+    let mut now: u64 = (ts_ms as u64).wrapping_mul(0x1000).wrapping_add(counter);
+    if descending {
+        now = !now;
+    }
+    let mut out = String::with_capacity(prefix.len() + 27);
+    out.push_str(prefix);
+    out.push('_');
+    for i in 0..6 {
+        let byte = (now >> (40 - 8 * i)) & 0xff;
+        out.push_str(&format!("{:02x}", byte));
+    }
+    const B62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let rnd = uuid::Uuid::new_v4();
+    for b in rnd.as_bytes().iter().take(14) {
+        out.push(B62[(*b as usize) % 62] as char);
+    }
+    out
+}
+
+/// OpenCode keys projects by the repo's root commit (sorted `git rev-list --max-parents=0 --all`,
+/// overridable by a cached `.git/opencode` file); non-git directories use "global".
+pub fn opencode_project_id(cwd: &Path) -> String {
+    if cwd.as_os_str().is_empty() {
+        return "global".to_string();
+    }
+    let git_dir = std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--git-common-dir"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            let d = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+            if d.is_absolute() { d } else { cwd.join(d) }
+        });
+    let Some(git_dir) = git_dir else {
+        return "global".to_string();
+    };
+    if let Ok(cached) = fs::read_to_string(git_dir.join("opencode")) {
+        let c = cached.trim();
+        if !c.is_empty() {
+            return c.to_string();
+        }
+    }
+    let roots = std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-list", "--max-parents=0", "--all"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let mut ids: Vec<&str> = roots.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    ids.sort_unstable();
+    ids.first().map(|s| s.to_string()).unwrap_or_else(|| "global".to_string())
+}
+
+/// Writes an `opencode export`-compatible JSON document (OpenCode 1.x stores sessions in SQLite,
+/// so the supported way in is `opencode import <file>`; the resume command does exactly that).
 pub fn write(
     bundle: &RelayBundle,
-    new_session_id: &str,
+    _new_session_id: &str,
     out_override: Option<&Path>,
     roots: &HarnessRoots,
 ) -> Result<EmitResult> {
-    let ses_id = format!("ses_{}", &new_session_id.replace('-', "")[..16]);
+    let now_ms = Utc::now().timestamp_millis();
+    // Give every message/part its own millisecond, ending at `now`, so ids sort in turn order.
+    let n_slots = bundle.turns.len() as i64 * 2 + 4;
+    let base_ms = now_ms - n_slots;
+    let mut tick: i64 = 0;
+    let mut next_ts = || {
+        tick += 1;
+        base_ms + tick
+    };
+
+    let ses_id = opencode_id("ses", true, base_ms, 1);
     let out_path = match out_override {
         Some(p) => p.to_path_buf(),
         None => {
@@ -310,23 +385,20 @@ pub fn write(
             base.join("relay-imports").join(format!("{}.json", ses_id))
         }
     };
-
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
     }
 
-    let now_ms = Utc::now().timestamp_millis();
     let cwd_str = bundle.cwd.to_string_lossy().into_owned();
     let (provider_id, model_id) = match bundle.model.as_deref() {
         Some(m) => match m.split_once('/') {
             Some((p, id)) => (p.to_string(), id.to_string()),
             None => ("anthropic".to_string(), m.to_string()),
         },
-        None => ("anthropic".to_string(), "claude-sonnet-4-6".to_string()),
+        None => ("anthropic".to_string(), "claude-sonnet-5-5".to_string()),
     };
 
-    // Map tool_call_id -> ToolResult so OpenCode's combined `tool` part includes both input & output
     let mut results_by_call: std::collections::HashMap<&str, &ToolResult> =
         std::collections::HashMap::new();
     for turn in &bundle.turns {
@@ -336,117 +408,189 @@ pub fn write(
             }
         }
     }
-    let mut consumed_results: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut consumed: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    let mut messages = Vec::new();
-    for (idx, turn) in bundle.turns.iter().enumerate() {
-        let msg_id = format!("msg_{:04}", idx);
-        let role_str = match turn.role {
-            Role::User => "user",
-            Role::Assistant => "assistant",
-            Role::System => "system",
-            Role::Tool => "assistant",
+    let tool_state = |input: &Value, tr: Option<&ToolResult>, ts: i64| -> Value {
+        match tr {
+            Some(tr) if tr.is_error => json!({
+                "status": "error",
+                "input": input,
+                "error": tr.content,
+                "time": { "start": ts, "end": ts },
+            }),
+            Some(tr) => {
+                let mut meta = json!({ "output": tr.content, "truncated": false });
+                if let Some(code) = tr.exit_code {
+                    meta["exit"] = json!(code);
+                }
+                json!({
+                    "status": "completed",
+                    "input": input,
+                    "output": tr.content,
+                    "title": tr.tool_name,
+                    "metadata": meta,
+                    "time": { "start": ts, "end": ts },
+                })
+            }
+            None => json!({
+                "status": "completed",
+                "input": input,
+                "output": "",
+                "title": "",
+                "metadata": {},
+                "time": { "start": ts, "end": ts },
+            }),
+        }
+    };
+
+    let mut messages: Vec<Value> = Vec::new();
+    let mut last_user_id: Option<String> = None;
+    let mut counter: u64 = 0;
+    for turn in &bundle.turns {
+        // OpenCode has only `user` and `assistant` messages; tool results live inside the
+        // assistant's `tool` part, and relay's system handoff becomes a user message.
+        let is_user = matches!(turn.role, Role::User | Role::System);
+        let ts = next_ts();
+        counter += 1;
+        let msg_id = opencode_id("msg", false, ts, counter);
+        let mut parts: Vec<Value> = Vec::new();
+        let mut part_n: u64 = 0;
+        let mut part = |mut v: Value| {
+            part_n += 1;
+            v["id"] = json!(opencode_id("prt", false, ts, part_n));
+            v["sessionID"] = json!(ses_id);
+            v["messageID"] = json!(msg_id);
+            parts.push(v);
         };
 
-        let mut parts = Vec::new();
-        if let Some(ref th) = turn.thinking {
-            parts.push(json!({
-                "id": format!("prt_{}_th", idx),
-                "type": "reasoning",
-                "text": th
-            }));
-        }
-        if !turn.text.is_empty() {
-            parts.push(json!({
-                "id": format!("prt_{}_tx", idx),
-                "type": "text",
-                "text": turn.text
-            }));
-        }
-        for (ti, tc) in turn.tool_calls.iter().enumerate() {
-            let mut state_obj = json!({
-                "status": "completed",
-                "input": tc.arguments
-            });
-            if let Some(tr) = results_by_call.get(tc.id.as_str()) {
-                consumed_results.insert(tc.id.clone());
-                state_obj["status"] = json!(if tr.is_error { "error" } else { "completed" });
-                state_obj["output"] = json!(tr.content);
-                if tr.is_error {
-                    state_obj["error"] = json!(tr.content);
-                }
-                if let Some(code) = tr.exit_code {
-                    state_obj["metadata"] = json!({ "exitCode": code });
+        if !is_user {
+            if let Some(ref th) = turn.thinking {
+                if !th.is_empty() {
+                    part(json!({ "type": "reasoning", "text": th, "time": { "start": ts, "end": ts } }));
                 }
             }
-            parts.push(json!({
-                "id": format!("prt_{}_tc_{}", idx, ti),
+        }
+        if !turn.text.is_empty() {
+            part(json!({ "type": "text", "text": turn.text, "time": { "start": ts, "end": ts } }));
+        }
+        for tc in &turn.tool_calls {
+            let tr = results_by_call.get(tc.id.as_str()).copied();
+            if tr.is_some() {
+                consumed.insert(tc.id.clone());
+            }
+            part(json!({
                 "type": "tool",
                 "callID": tc.id,
                 "tool": tc.name,
-                "state": state_obj
+                "state": tool_state(&tc.arguments, tr, ts),
             }));
         }
-
-        // Emit any unattached tool results (e.g. from orphan tool turns)
-        for (ri, tr) in turn.tool_results.iter().enumerate() {
-            if !tr.tool_call_id.is_empty() && consumed_results.contains(&tr.tool_call_id) {
-                continue;
+        let orphan_results: Vec<&ToolResult> = turn
+            .tool_results
+            .iter()
+            .filter(|tr| tr.tool_call_id.is_empty() || !consumed.contains(&tr.tool_call_id))
+            .collect();
+        if is_user {
+            // A user turn cannot carry tool parts in OpenCode; keep orphan outputs as text.
+            for tr in orphan_results {
+                part(json!({
+                    "type": "text",
+                    "text": format!("[{} output]\n{}", tr.tool_name, tr.content),
+                    "time": { "start": ts, "end": ts },
+                }));
             }
-            let mut state_obj = json!({
-                "status": if tr.is_error { "error" } else { "completed" },
-                "input": {},
-                "output": tr.content
-            });
-            if tr.is_error {
-                state_obj["error"] = json!(tr.content);
+        } else {
+            for tr in orphan_results {
+                let call_id = if tr.tool_call_id.is_empty() {
+                    format!("relay_orphan_{}", counter)
+                } else {
+                    tr.tool_call_id.clone()
+                };
+                part(json!({
+                    "type": "tool",
+                    "callID": call_id,
+                    "tool": tr.tool_name,
+                    "state": tool_state(&json!({}), Some(tr), ts),
+                }));
             }
-            if let Some(code) = tr.exit_code {
-                state_obj["metadata"] = json!({ "exitCode": code });
-            }
-            parts.push(json!({
-                "id": format!("prt_{}_tr_{}", idx, ri),
-                "type": "tool",
-                "callID": tr.tool_call_id,
-                "tool": tr.tool_name,
-                "state": state_obj
-            }));
         }
-
         if parts.is_empty() {
             continue;
         }
 
-        messages.push(json!({
-            "info": {
+        let info = if is_user {
+            last_user_id = Some(msg_id.clone());
+            json!({
                 "id": msg_id,
                 "sessionID": ses_id,
-                "role": role_str,
-                "providerID": provider_id,
+                "role": "user",
+                "time": { "created": ts },
+                "agent": "build",
+                "model": { "providerID": provider_id, "modelID": model_id },
+            })
+        } else {
+            let parent = match &last_user_id {
+                Some(id) => id.clone(),
+                None => {
+                    // OpenCode requires every assistant message to answer a user message.
+                    let uid = opencode_id("msg", false, base_ms, 0);
+                    messages.insert(0, json!({
+                        "info": {
+                            "id": uid, "sessionID": ses_id, "role": "user",
+                            "time": { "created": base_ms }, "agent": "build",
+                            "model": { "providerID": provider_id, "modelID": model_id },
+                        },
+                        "parts": [{
+                            "id": opencode_id("prt", false, base_ms, 0), "sessionID": ses_id,
+                            "messageID": uid, "type": "text",
+                            "text": "[relay] Continue the session below.",
+                        }],
+                    }));
+                    last_user_id = Some(uid.clone());
+                    uid
+                }
+            };
+            json!({
+                "id": msg_id,
+                "sessionID": ses_id,
+                "role": "assistant",
+                "parentID": parent,
+                "mode": "build",
+                "agent": "build",
+                "path": { "cwd": cwd_str, "root": cwd_str },
+                "cost": 0,
+                "tokens": { "total": 0, "input": 0, "output": 0, "reasoning": 0,
+                            "cache": { "read": 0, "write": 0 } },
                 "modelID": model_id,
-                "time": { "created": now_ms + (idx as i64 * 10) }
-            },
-            "parts": parts
-        }));
+                "providerID": provider_id,
+                "time": { "created": ts, "completed": ts },
+                "finish": if turn.tool_calls.is_empty() { "stop" } else { "tool-calls" },
+            })
+        };
+        messages.push(json!({ "info": info, "parts": parts }));
     }
 
+    let short = &ses_id[ses_id.len() - 8..];
     let doc = json!({
         "info": {
             "id": ses_id,
-            "projectID": "relay",
+            "slug": format!("relay-{}", short.to_ascii_lowercase()),
+            "projectID": opencode_project_id(&bundle.cwd),
             "directory": cwd_str,
-            "gitBranch": bundle.git_branch.clone().unwrap_or_default(),
+            "path": "",
             "title": if bundle.state.current_goal.is_empty() {
-                "Relay Teleported Session".to_string()
+                "Relay handoff".to_string()
             } else {
                 crate::ir::preview_label(&bundle.state.current_goal, 72)
             },
-            "time": {
-                "created": now_ms,
-                "updated": now_ms
-            }
+            "agent": "build",
+            "model": { "id": model_id, "providerID": provider_id },
+            "version": "relay",
+            "cost": 0,
+            "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+            "time": { "created": base_ms, "updated": now_ms },
         },
-        "messages": messages
+        "messages": messages,
     });
 
     let serialized = serde_json::to_vec_pretty(&doc)?;
@@ -460,7 +604,11 @@ pub fn write(
         session_id: ses_id.clone(),
         output_path: out_path,
         bytes_written: serialized.len(),
-        resume_command: format!("opencode import '{}' && opencode -s {}", out_str, ses_id),
+        resume_command: format!(
+            "opencode import '{}' && opencode -s {}",
+            out_str.replace('\'', "'\\''"),
+            ses_id
+        ),
         launch_binary: Some(bin.to_string()),
         launch_args: vec!["import".to_string(), out_str],
         binary_installed: is_binary_installed(bin),

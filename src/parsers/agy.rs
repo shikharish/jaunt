@@ -545,12 +545,12 @@ pub fn write(
         session_id: new_session_id.to_string(),
         output_path: out_path,
         bytes_written,
-        resume_command: format!(
-            "agy --resume {}  # or fresh session: agy -i \"$(cat '{}')\"",
-            new_session_id, handoff_str
-        ),
+        // Antigravity keeps conversations as protobuf rows in SQLite (`conversations/<id>.db`) and
+        // `agy --resume` only accepts ids from there, so relay cannot create a resumable native
+        // conversation. The honest path: start a new agy conversation seeded with the handoff.
+        resume_command: format!("agy -i \"$(cat '{}')\"", handoff_str.replace('\'', "'\\''")),
         launch_binary: Some(bin.to_string()),
-        launch_args: vec!["--resume".to_string(), new_session_id.to_string()],
+        launch_args: vec!["-i".to_string(), handoff_text.clone()],
         binary_installed: is_binary_installed(bin),
     })
 }
