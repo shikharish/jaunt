@@ -86,12 +86,12 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
         if turn.role == Role::User && !turn.text.trim().is_empty() && !is_relay_handoff_text(&turn.text) {
             let trimmed = turn.text.trim();
             if state.original_goal.is_empty() && trimmed.len() >= 8 {
-                state.original_goal = clip_goal(trimmed, 420);
+                state.original_goal = clip_goal(trimmed, 1200);
             }
             if is_substantive_goal(trimmed) {
-                state.current_goal = clip_goal(trimmed, 420);
+                state.current_goal = clip_goal(trimmed, 2000);
             } else if state.current_goal.is_empty() {
-                state.current_goal = clip_goal(trimmed, 420);
+                state.current_goal = clip_goal(trimmed, 2000);
             }
         }
 
@@ -133,6 +133,15 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
                     }
                 }
                 ToolKind::Shell => {
+                    // Files written by the shell (`cat > f <<EOF`, `tee`, `sed -i`, python open(..,'w'))
+                    for path in extract_shell_write_targets(&hint) {
+                        let entry = edit_map.entry(path).or_insert_with(|| (0, turn.index, None));
+                        entry.0 += 1;
+                        entry.1 = turn.index;
+                        if entry.2.is_none() {
+                            entry.2 = Some("written by shell command".to_string());
+                        }
+                    }
                     // Catch read/edit hints inside shell commands (e.g., `sed -n '1,80p' src/foo.rs`)
                     if let Some((path, range)) = extract_shell_read_hint(&hint) {
                         let entry = read_map.entry(path).or_insert_with(|| (Vec::new(), 0, turn.index));
@@ -495,7 +504,8 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     // 2. Any earlier failing tool turn not already in tail
     // 3. Earlier user turns if room remains
     let remaining_budget = opts.budget_tokens.saturating_sub(handoff_tokens);
-    let selected_turns = select_turns_within_budget(&processed_turns, remaining_budget, opts.preserve_recent_turns);
+    let mut selected_turns = select_turns_within_budget(&processed_turns, remaining_budget, opts.preserve_recent_turns);
+    expand_with_spare_budget(&mut selected_turns, raw, remaining_budget);
 
     // Re-index selected turns cleanly (turn 0 is the structured handoff turn, followed by kept turns)
     let mut final_turns = Vec::with_capacity(selected_turns.len() + 1);
@@ -569,6 +579,82 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     });
 
     out
+}
+
+
+/// Facts about the very end of the session, so the next agent knows exactly where work stopped:
+/// the latest user message, the last tool call and how it ended, and the agent's last words.
+fn render_where_it_stopped(bundle: &RelayBundle, md: &mut String) {
+    let turns: Vec<&Turn> = bundle
+        .turns
+        .iter()
+        .filter(|t| !is_relay_handoff_text(&t.text))
+        .collect();
+    if turns.is_empty() {
+        return;
+    }
+    let last_user = turns
+        .iter()
+        .rev()
+        .find(|t| t.role == Role::User && !t.text.trim().is_empty());
+    let last_call = turns.iter().rev().find_map(|t| t.tool_calls.last().map(|c| (t.index, c)));
+    let last_assistant = turns
+        .iter()
+        .rev()
+        .find(|t| t.role == Role::Assistant && !t.text.trim().is_empty());
+    if last_user.is_none() && last_call.is_none() && last_assistant.is_none() {
+        return;
+    }
+    md.push_str("\n## Where It Stopped\n");
+    if let Some(u) = last_user {
+        md.push_str(&format!(
+            "- **Latest user message (turn {}):** {}\n",
+            u.index,
+            one_line_clip(&u.text, 700)
+        ));
+    }
+    if let Some((idx, call)) = last_call {
+        let hint = extract_call_hint(call);
+        let shown = if hint.is_empty() { one_line_clip(&call.arguments.to_string(), 240) } else { one_line_clip(&hint, 240) };
+        let result = turns
+            .iter()
+            .filter(|t| t.index >= idx)
+            .flat_map(|t| t.tool_results.iter())
+            .find(|r| r.tool_call_id == call.id);
+        let outcome = match result {
+            Some(r) => {
+                let failed = r.is_error || r.exit_code.is_some_and(|c| c != 0);
+                let last_line = r
+                    .content
+                    .lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .map(|l| one_line_clip(l, 160))
+                    .unwrap_or_default();
+                format!("{} — last output line: `{}`", if failed { "FAILED" } else { "finished" }, last_line.replace('`', "'"))
+            }
+            None => "no result recorded (the session ended while it was running)".to_string(),
+        };
+        md.push_str(&format!(
+            "- **Last tool call (turn {}):** `{}` `{}` → {}\n",
+            idx,
+            call.name,
+            shown.replace('`', "'"),
+            outcome
+        ));
+    }
+    if let Some(a) = last_assistant {
+        md.push_str(&format!(
+            "- **Agent's last message (turn {}):** {}\n",
+            a.index,
+            one_line_clip(&a.text, 500)
+        ));
+    }
+    let ends_on_tool = turns.last().is_some_and(|t| !t.tool_results.is_empty() || !t.tool_calls.is_empty());
+    if ends_on_tool {
+        md.push_str("- The session ended in the middle of the agent's work on the latest user message: check the last tool result, then continue that request.\n");
+    }
 }
 
 /// Render the canonical structured `[RELAY HANDOFF]` Markdown briefing.
@@ -670,6 +756,8 @@ pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> 
         }
     }
 
+    render_where_it_stopped(bundle, &mut md);
+
     if let Some(ref snap) = state.git_snapshot {
         if snap.is_dirty {
             md.push_str("\n## Dirty Working Tree (git diff)\n");
@@ -708,6 +796,65 @@ pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> 
 // ---------------------------------------------------------------------------
 // Internal helpers (zero-regex, fast byte/line scanning)
 // ---------------------------------------------------------------------------
+
+
+/// Spend budget left after turn selection on detail that folding removed, newest first:
+/// folded (passing) tool outputs come back as head+tail clips, and shortened older assistant
+/// text comes back in full. Each item is capped so one huge output cannot take everything.
+fn expand_with_spare_budget(selected: &mut [Turn], raw: &RelayBundle, budget: usize) {
+    const MAX_EXPAND_CHARS: usize = 4000;
+    let mut used: usize = selected.iter().map(|t| t.estimated_tokens()).sum();
+    if used + 50 >= budget {
+        return;
+    }
+    let raw_by_index: HashMap<usize, &Turn> = raw.turns.iter().map(|t| (t.index, t)).collect();
+    for t in selected.iter_mut().rev() {
+        if used + 50 >= budget {
+            break;
+        }
+        let Some(rt) = raw_by_index.get(&t.index) else { continue };
+        if t.role == Role::Assistant && rt.text.len() > t.text.len() {
+            let spare_chars = (budget - used).saturating_mul(3);
+            let full = if rt.text.len() > MAX_EXPAND_CHARS.max(t.text.len()) {
+                clip_head_tail(&rt.text, MAX_EXPAND_CHARS)
+            } else {
+                rt.text.clone()
+            };
+            let delta = estimate_tokens(&full).saturating_sub(estimate_tokens(&t.text));
+            if full.len() <= t.text.len() + spare_chars && used + delta <= budget {
+                t.text = full;
+                used += delta;
+            }
+        }
+        for tr in t.tool_results.iter_mut() {
+            if !tr.folded || tr.is_error || tr.exit_code.is_some_and(|c| c != 0) {
+                continue;
+            }
+            let Some(orig) = rt
+                .tool_results
+                .iter()
+                .find(|o| o.tool_call_id == tr.tool_call_id && o.tool_name == tr.tool_name)
+            else {
+                continue;
+            };
+            if has_hard_error_signature(&orig.content) {
+                continue;
+            }
+            let spare_chars = budget.saturating_sub(used).saturating_mul(3);
+            let cap = MAX_EXPAND_CHARS.min(spare_chars + tr.content.len());
+            if cap <= tr.content.len() + 80 {
+                continue;
+            }
+            let expanded = clip_head_tail(&orig.content, cap);
+            let delta = estimate_tokens(&expanded).saturating_sub(estimate_tokens(&tr.content));
+            if used + delta <= budget {
+                tr.folded = expanded.len() < orig.content.len();
+                tr.content = expanded;
+                used += delta;
+            }
+        }
+    }
+}
 
 fn select_turns_within_budget(
     turns: &[Turn],
@@ -1003,6 +1150,158 @@ fn parse_ledger_ranges(line: &str) -> Vec<(u32, u32)> {
                 out.push((a, b));
             }
         }
+    }
+    out
+}
+
+
+fn looks_like_file_path(t: &str) -> bool {
+    !t.is_empty()
+        && t.len() < 240
+        && !t.starts_with('-')
+        && !t.starts_with('&')
+        && !t.starts_with('$')
+        && !t.contains("$(")
+        && !t.contains('*')
+        && t != "/dev/null"
+        && !t.starts_with("/dev/")
+        && !t.starts_with("/tmp/")
+        && (t.contains('.') || t.contains('/'))
+        && t.chars().all(|c| c.is_alphanumeric() || "._-/~+@".contains(c))
+}
+
+fn unquote(t: &str) -> &str {
+    t.trim_matches(|c| c == '\'' || c == '"' || c == ';' || c == ')' || c == '(')
+}
+
+/// Paths a shell command writes to: `>`/`>>` redirects, `tee`, `sed -i`, and inside heredoc
+/// bodies Python `open('p', 'w')`, `Path('p').write_text(...)`, or `name = 'p'` + `open(name, 'w')`.
+/// Heredoc bodies are not scanned for redirects, so `a > b` inside a script is not a false hit.
+pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let push = |p: &str, out: &mut Vec<String>| {
+        let p = unquote(p);
+        if looks_like_file_path(p) && !out.iter().any(|x| x == p) {
+            out.push(p.to_string());
+        }
+    };
+    let mut heredoc_end: Option<String> = None;
+    let mut body = String::new();
+    for line in cmd.lines() {
+        if let Some(ref end) = heredoc_end {
+            if line.trim() == end {
+                heredoc_end = None;
+            } else {
+                body.push_str(line);
+                body.push('\n');
+            }
+            continue;
+        }
+        // shell line: tokens, ignoring quoted strings crudely by splitting on whitespace
+        let toks: Vec<&str> = line.split_whitespace().collect();
+        for (i, tok) in toks.iter().enumerate() {
+            // heredoc start
+            if let Some(pos) = tok.find("<<") {
+                let rest = &tok[pos + 2..];
+                let delim = if rest.is_empty() { toks.get(i + 1).copied().unwrap_or("") } else { rest };
+                let delim = unquote(delim.trim_start_matches('-'));
+                if !delim.is_empty() {
+                    heredoc_end = Some(delim.to_string());
+                }
+            }
+            // redirects: `> f`, `>> f`, `>f`; skip fd redirects like 2>&1, 2>/dev/null
+            if let Some(pos) = tok.find('>') {
+                let before = &tok[..pos];
+                if before.ends_with(|c: char| c.is_ascii_digit()) || before.ends_with('&') || before.contains("<") {
+                    continue;
+                }
+                let after = tok[pos..].trim_start_matches('>');
+                let target = if after.is_empty() { toks.get(i + 1).copied().unwrap_or("") } else { after };
+                if !target.starts_with('&') {
+                    push(target, &mut out);
+                }
+            }
+            if *tok == "tee" {
+                let mut j = i + 1;
+                while j < toks.len() && toks[j].starts_with('-') {
+                    j += 1;
+                }
+                if let Some(t) = toks.get(j) {
+                    push(t, &mut out);
+                }
+            }
+            if *tok == "sed" && toks.get(i + 1).is_some_and(|f| f.starts_with("-i")) {
+                // last token of this sed invocation (up to a pipe/;/&&)
+                let mut j = i + 2;
+                let mut last = "";
+                while j < toks.len() && !["|", "&&", ";", "||"].contains(&toks[j]) {
+                    last = toks[j];
+                    j += 1;
+                }
+                push(last, &mut out);
+            }
+        }
+    }
+    // python-ish writes inside heredoc bodies (and inline `python -c`)
+    let scan = if body.is_empty() { cmd.to_string() } else { body };
+    let lits = |s: &str| -> Option<String> {
+        let s = s.trim_start();
+        let q = s.chars().next()?;
+        if q != '\'' && q != '"' {
+            return None;
+        }
+        let rest = &s[1..];
+        rest.find(q).map(|end| rest[..end].to_string())
+    };
+    let mut vars: Vec<(String, String)> = Vec::new();
+    for line in scan.lines() {
+        let l = line.trim();
+        if let Some((name, val)) = l.split_once('=') {
+            let name = name.trim();
+            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !val.starts_with('=') {
+                if let Some(v) = lits(val) {
+                    if looks_like_file_path(&v) {
+                        vars.push((name.to_string(), v));
+                    }
+                }
+            }
+        }
+    }
+    let mut rest = scan.as_str();
+    while let Some(pos) = rest.find("open(") {
+        let args = &rest[pos + 5..];
+        let close = args.find(')').unwrap_or(args.len());
+        let inner = &args[..close];
+        let mut parts = inner.splitn(2, ',');
+        let first = parts.next().unwrap_or("").trim();
+        let mode = parts.next().unwrap_or("");
+        if mode.contains("'w") || mode.contains("\"w") || mode.contains("'a") || mode.contains("\"a") {
+            if let Some(v) = lits(first) {
+                push(&v, &mut out);
+            } else if let Some((_, v)) = vars.iter().find(|(n, _)| n == first) {
+                push(&v.clone(), &mut out);
+            }
+        }
+        rest = &args[close.min(args.len())..];
+    }
+    let mut rest = scan.as_str();
+    while let Some(pos) = rest.find(".write_text(") {
+        let before = &rest[..pos];
+        if let Some(open) = before.rfind("Path(") {
+            let arg = &before[open + 5..];
+            let arg = arg.trim_end_matches(')');
+            if let Some(v) = lits(arg) {
+                push(&v, &mut out);
+            } else if let Some((_, v)) = vars.iter().find(|(n, _)| n == arg.trim()) {
+                push(&v.clone(), &mut out);
+            }
+        } else {
+            let var = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
+            if let Some((_, v)) = vars.iter().find(|(n, _)| n == var) {
+                push(&v.clone(), &mut out);
+            }
+        }
+        rest = &rest[pos + 12..];
     }
     out
 }
@@ -1633,6 +1932,18 @@ pub fn safe_truncate_utf8(s: &str, max_bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_write_targets_detected_without_heredoc_false_hits() {
+        let cmd = "cat > build.rs <<'E'\nfn main() { if a > b {} }\nE\necho hi >> notes/log.txt 2>&1; ls 2>/dev/null | tee out/list.txt";
+        let t = extract_shell_write_targets(cmd);
+        assert_eq!(t, vec!["build.rs", "notes/log.txt", "out/list.txt"]);
+        let py = "python3 - <<'E'\np='src/cli.rs'\ns=open(p).read()\nopen(p,'w').write(s)\nPath('README.md').write_text('x')\nE";
+        let t = extract_shell_write_targets(py);
+        assert!(t.contains(&"src/cli.rs".to_string()) && t.contains(&"README.md".to_string()), "{:?}", t);
+        assert!(extract_shell_write_targets("sed -i '' 's/a/b/' src/lib.rs && cargo test").contains(&"src/lib.rs".to_string()));
+        assert!(extract_shell_write_targets("cargo test 2>&1 | head; echo $((3 > 2))").is_empty());
+    }
 
     #[test]
     fn safe_truncate_never_splits_multibyte_utf8() {

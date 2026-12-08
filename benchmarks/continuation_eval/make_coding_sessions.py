@@ -20,27 +20,27 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 TASKS = [
-    {"name": "gron-max-depth", "repo": "https://github.com/tomnomnom/gron",
+    {"name": "gron-max-depth", "followups": ['Rename the flag to `--depth` but keep `--max-depth` working as a hidden alias, and make it also work together with `--stream`. Update the tests.', 'Add a short section to README.md documenting `--depth` with one example.', 'Add a benchmark `BenchmarkDepth` using a generated 10k-key JSON file in testdata/, and report ns/op with and without the flag.'], "repo": "https://github.com/tomnomnom/gron",
      "task": "Add a `--max-depth N` flag to gron that stops flattening below depth N (deeper values are printed "
              "as compact JSON). Add tests. Constraints: no new dependencies, keep the change under 80 lines, do not "
              "change default output. Run `go test ./...` and make it pass."},
-    {"name": "xid-fromstring", "repo": "https://github.com/rs/xid",
+    {"name": "xid-fromstring", "followups": ['Also add `MustFromString(s string) ID` that panics with a clear message on invalid input, and test the panic.', 'Add a fuzz test `FuzzFromString` that checks String() -> FromString round trips.', 'Run the fuzz test for 20 seconds (`go test -run=^$ -fuzz=FuzzFromString -fuzztime=20s`) and fix anything it finds.'], "repo": "https://github.com/rs/xid",
      "task": "Add `FromStringOrNil(s string) ID` that returns NilID for invalid input instead of an error, plus a "
              "table-driven test with at least 4 cases. Constraint: do not change any existing exported function. "
              "Run `go test ./...` and make it pass."},
-    {"name": "tomli-dup-key", "repo": "https://github.com/hukkin/tomli",
+    {"name": "tomli-dup-key", "followups": ['Give duplicate table headers (the same `[a]` defined twice) the same clearer message, with a test.', 'Add a CHANGELOG entry for both changes.', 'Run the full test suite and `uv run --with mypy mypy src`, and fix any type errors in code you touched.'], "repo": "https://github.com/hukkin/tomli",
      "task": "When a TOML document defines the same key twice, make the error message name the duplicated key and "
              "keep the line/column info. Add a unittest for it. Constraints: standard library only, do not change "
              "the public API. Run `python3 -m unittest discover tests` and make it pass."},
-    {"name": "itsdangerous-timedelta", "repo": "https://github.com/pallets/itsdangerous",
+    {"name": "itsdangerous-timedelta", "followups": ['Also accept a timedelta for `max_age` in `TimedSerializer.loads`, with a test.', 'Update the docs in docs/ to mention that `max_age` accepts a timedelta.', 'Run `uv run --with mypy --with-editable . mypy src` and fix any type errors you introduced.'], "repo": "https://github.com/pallets/itsdangerous",
      "task": "Allow `TimestampSigner.unsign(..., max_age=...)` to accept a `datetime.timedelta` as well as seconds, "
              "with tests. Constraint: keep backwards compatibility and type hints. Run the tests with "
              "`uv run --with pytest --with freezegun --with-editable . pytest -q` and make them pass."},
-    {"name": "relay-version-cmd", "repo": str(ROOT),
+    {"name": "relay-version-cmd", "followups": ['Make `relay version --json` also include the git commit hash when available, captured at build time with a build.rs and no new dependencies.', 'Add the version command to the README command reference.', 'Run `cargo clippy --all-targets` and fix warnings in the files you touched.'], "repo": str(ROOT),
      "task": "Add a `relay version` subcommand that prints the crate version and the supported harness names, with a "
              "`--json` option. Add an integration test in tests/. Constraint: do not change the output of any "
              "existing command. Run `cargo test` and make it pass."},
-    {"name": "relay-clip-tests", "repo": str(ROOT),
+    {"name": "relay-clip-tests", "followups": ['Add a property-style test: for 500 random inputs, `clip_head_tail` output never exceeds max_chars + 64 bytes. No new dependencies; write a tiny xorshift RNG.', 'If the property fails, fix the function and explain the bug in a comment.', 'Run `cargo test --lib` and `cargo clippy --lib`, and fix anything they report in code you touched.'], "repo": str(ROOT),
      "task": "Add unit tests in src/compact.rs for `clip_head_tail` and `one_line_clip`: empty input, one very long "
              "line, multibyte UTF-8 text, and exact-limit input. If a test exposes a bug, fix the function. "
              "Constraint: no new dependencies. Run `cargo test --lib` and make it pass."},
@@ -80,6 +80,15 @@ def run_agent(t, work, model, timeout):
     except subprocess.TimeoutExpired:
         status = "timeout"
     files = sorted(sdir.glob("*.jsonl"))
+    for fu in t.get("followups", []):
+        if not files:
+            break
+        cmd = ["pi", "--session", str(files[-1]), "-p", "--model", model, "--thinking", "low",
+               "-ne", "-ns", "-nc", "-np", "--no-mcp", fu]
+        try:
+            subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            status = "timeout"
     return {"name": t["name"], "status": status, "secs": round(time.time() - t0), "session": str(files[-1]) if files else None}
 
 
@@ -94,7 +103,10 @@ def cut_session(src, dst, frac):
             continue
         if e.get("type") == "message":
             msg_idx.append((i, e["message"].get("role")))
-    target = int(len(msg_idx) * frac)
+    users = [k for k, (_, role) in enumerate(msg_idx) if role == "user"]
+    last_user = users[-1] if users else 0
+    target = last_user + max(1, int((len(msg_idx) - last_user) * frac))
+    target = min(target, len(msg_idx) - 1)
     cut_at = None
     for i, role in msg_idx[target:]:
         if role == "toolResult":

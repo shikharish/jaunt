@@ -605,7 +605,7 @@ fn resolve_session_path(
     roots: &HarnessRoots,
 ) -> Result<PathBuf> {
     if let Some(p) = explicit {
-        if !p.exists() {
+        if !p.exists() && !p.to_string_lossy().starts_with("opencode://") {
             bail!("session file '{}' does not exist", p.display());
         }
         return Ok(p);

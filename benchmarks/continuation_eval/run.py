@@ -31,6 +31,9 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RELAY = pathlib.Path(os.environ.get("RELAY_BIN", ROOT / "target/release/relay"))
+RELAY_OLD = os.environ.get("RELAY_OLD_BIN")  # optional: also score an older relay build as "relay_old"
+STRATEGIES = ["relay"] + (["relay_old"] if RELAY_OLD else []) + ["tail", "summary"]
+REPS = int(os.environ.get("EVAL_REPS", "1"))
 STRONG = "anthropic/claude-opus-5-5"
 ANSWERER = "anthropic/claude-sonnet-5-5"
 PI_BASE = ["pi", "--no-session", "-p", "-nt", "-ne", "-ns", "-nc", "-np", "--no-mcp"]
@@ -171,6 +174,9 @@ def prepare(sess, work, budget):
     subprocess.run([str(RELAY), "to", "markdown", "--from", sess["f"], "--budget", str(budget), "--no-git",
                     "--out", str(relay_md)], check=True, capture_output=True, cwd="/tmp")
     relay_ms = (time.perf_counter() - t0) * 1000
+    if RELAY_OLD and not (d / "ctx_relay_old.md").exists():
+        subprocess.run([RELAY_OLD, "to", "markdown", "--from", sess["f"], "--budget", str(budget), "--no-git",
+                        "--out", str(d / "ctx_relay_old.md")], check=True, capture_output=True, cwd="/tmp")
     # tail (newest part of the neutral rendering)
     full_uncapped = render_neutral(sess["f"])
     (d / "ctx_tail.md").write_text(full_uncapped[-cap:])
@@ -196,7 +202,7 @@ def run_session(sess, work, budget):
     res["relay_ms"] = round(relay_ms, 1)
     # cap every context to the same budget (only matters if the summarizer overshoots)
     cap = budget * CHARS_PER_TOKEN
-    for s in ("relay", "tail", "summary"):
+    for s in STRATEGIES:
         p = d / f"ctx_{s}.md"
         txt = p.read_text()
         res[f"{s}_tokens"] = len(txt) // CHARS_PER_TOKEN
@@ -205,37 +211,43 @@ def run_session(sess, work, budget):
             res[f"{s}_truncated_to_budget"] = True
     qtext = d / "questions_only.json"
     qtext.write_text(json.dumps([{"i": i + 1, "q": q["q"]} for i, q in enumerate(qs)], indent=1))
-    answers = {}
-    for s in ("relay", "tail", "summary"):
-        af = d / f"answers_{s}.json"
-        if not af.exists():
-            out, _ = pi(ANSWERER, A_PROMPT.format(n=len(qs)), [d / f"ctx_{s}.md", qtext], thinking="off")
-            af.write_text(json.dumps(parse_json_block(out), indent=1))
-        answers[s] = {a["i"]: a.get("answer", "") for a in json.loads(af.read_text())}
-    jf = d / "grades.json"
-    if not jf.exists():
-        rng = random.Random(sid)
-        packet, mapping = [], []
-        for i, q in enumerate(qs, 1):
-            strategies = ["relay", "tail", "summary"]
-            rng.shuffle(strategies)
-            labels = dict(zip("XYZ", strategies))
-            mapping.append(labels)
-            packet.append({"i": i, "question": q["q"], "key": q["key"],
-                           **{lab: answers[s].get(i, "unknown") for lab, s in labels.items()}})
-        (d / "judge_packet.json").write_text(json.dumps(packet, indent=1))
-        out, _ = pi(STRONG, J_PROMPT, [d / "judge_packet.json"])
-        grades = parse_json_block(out)
-        scores = {"relay": [], "tail": [], "summary": []}
-        for g in grades:
-            labels = mapping[g["i"] - 1]
-            for lab, s in labels.items():
-                scores[s].append(float(g.get(lab, 0)))
-        jf.write_text(json.dumps(scores, indent=1))
-    scores = json.loads(jf.read_text())
-    for s, v in scores.items():
-        res[f"{s}_score"] = round(sum(v) / len(v), 3) if v else 0.0
-        res[f"{s}_per_q"] = v
+    all_scores = {st: [] for st in STRATEGIES}
+    for rep in range(REPS):
+        sfx = "" if rep == 0 else f"_r{rep}"
+        answers = {}
+        for st in STRATEGIES:
+            af = d / f"answers_{st}{sfx}.json"
+            if not af.exists():
+                out, _ = pi(ANSWERER, A_PROMPT.format(n=len(qs)), [d / f"ctx_{st}.md", qtext], thinking="off")
+                af.write_text(json.dumps(parse_json_block(out), indent=1))
+            answers[st] = {a["i"]: a.get("answer", "") for a in json.loads(af.read_text())}
+        jf = d / f"grades{sfx}.json"
+        if not jf.exists():
+            rng = random.Random(sid + sfx)
+            labels_all = "WXYZ"[: len(STRATEGIES)]
+            packet, mapping = [], []
+            for i, q in enumerate(qs, 1):
+                order = list(STRATEGIES)
+                rng.shuffle(order)
+                labels = dict(zip(labels_all, order))
+                mapping.append(labels)
+                packet.append({"i": i, "question": q["q"], "key": q["key"],
+                               **{lab: answers[st].get(i, "unknown") for lab, st in labels.items()}})
+            jp = d / f"judge_packet{sfx}.json"
+            jp.write_text(json.dumps(packet, indent=1))
+            out, _ = pi(STRONG, J_PROMPT.replace("three", str(len(STRATEGIES))).replace("X, Y, Z", ", ".join(labels_all)).replace('"X": 0, "Y": 0, "Z": 0', ", ".join(f'"{l}": 0' for l in labels_all)), [jp])
+            grades = parse_json_block(out)
+            scores = {st: [] for st in STRATEGIES}
+            for g in grades:
+                for lab, st in mapping[g["i"] - 1].items():
+                    scores[st].append(float(g.get(lab, 0)))
+            jf.write_text(json.dumps(scores, indent=1))
+        rep_scores = json.loads(jf.read_text())
+        for st in STRATEGIES:
+            all_scores[st].extend(rep_scores.get(st, []))
+    for st, v in all_scores.items():
+        res[f"{st}_score"] = round(sum(v) / len(v), 3) if v else 0.0
+        res[f"{st}_per_q"] = v
     return res
 
 
@@ -257,15 +269,15 @@ def main():
             try:
                 r = f.result()
                 results.append(r)
-                print(f"[{len(results)}/{len(sessions)}] {r['id']} {r['kind']:7s} relay={r['relay_score']:.2f} "
-                      f"tail={r['tail_score']:.2f} summary={r['summary_score']:.2f}", flush=True)
+                print(f"[{len(results)}/{len(sessions)}] {r['id']} {r['kind']:8s} " +
+                      " ".join(f"{st}={r[st + '_score']:.2f}" for st in STRATEGIES), flush=True)
             except Exception as e:
                 errors.append({"session": futs[f]["f"][-60:], "error": str(e)[:300]})
                 print("ERROR", e, flush=True)
 
     def agg(rows):
         out = {"sessions": len(rows)}
-        for s in ("relay", "tail", "summary"):
+        for s in STRATEGIES:
             vals = [x for r in rows for x in r[f"{s}_per_q"]]
             out[f"{s}_score_pct"] = round(100 * sum(vals) / len(vals), 1) if vals else None
             toks = sorted(r[f"{s}_tokens"] for r in rows)
@@ -281,6 +293,8 @@ def main():
         "question_writer_and_judge": STRONG,
         "answerer": ANSWERER,
         "summarizer": STRONG,
+        "strategies": STRATEGIES,
+        "repetitions": REPS,
         "overall": agg(results),
         "by_kind": {k: agg([r for r in results if r["kind"] == k]) for k in kinds},
         "errors": errors,

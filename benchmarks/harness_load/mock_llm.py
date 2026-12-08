@@ -151,6 +151,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _responses(self, body):
         model = body.get("model", "mock-model")
+        text_in = json.dumps(body.get("input", []))
+        if "MOCK_TOOL_CALL" in text_in and "function_call_output" not in text_in:
+            name = os.environ.get("MOCK_TOOL_NAME", "shell")
+            args = os.environ.get("MOCK_TOOL_ARGS") or json.dumps({"command": ["bash", "-lc", "echo mock-tool-output"]})
+            call = {"type": "function_call", "id": "fc_mock", "call_id": "call_mock_1", "name": name,
+                    "arguments": args, "status": "completed"}
+            usage = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
+                     "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 105}
+            resp = {"id": "resp_mock_t", "object": "response", "model": model, "status": "in_progress", "output": []}
+            return self._sse([
+                ("response.created", {"type": "response.created", "response": resp}),
+                ("response.output_item.added", {"type": "response.output_item.added", "output_index": 0, "item": call}),
+                ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": call}),
+                ("response.completed", {"type": "response.completed",
+                                        "response": dict(resp, status="completed", output=[call], usage=usage)}),
+            ])
         item = {"type": "message", "id": "msg_mock", "role": "assistant", "status": "completed",
                 "content": [{"type": "output_text", "text": REPLY, "annotations": []}]}
         usage = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,

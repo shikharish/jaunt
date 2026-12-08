@@ -615,6 +615,68 @@ pub fn write(
     })
 }
 
+fn opencode_bin() -> String {
+    std::env::var("RELAY_OPENCODE_BIN").unwrap_or_else(|_| "opencode".to_string())
+}
+
+/// OpenCode 1.x stores sessions in SQLite (`opencode.db`). Its own `export` command is the stable
+/// way to read one, so relay asks it instead of depending on the database schema.
+pub fn export_via_cli(session_id: &str) -> Result<Vec<u8>> {
+    let out = std::process::Command::new(opencode_bin())
+        .args(["export", session_id])
+        .output()
+        .with_context(|| "failed to run `opencode export` (is OpenCode installed?)")?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "`opencode export {}` failed: {}",
+            session_id,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let start = out.stdout.iter().position(|&b| b == b'{').unwrap_or(0);
+    Ok(out.stdout[start..].to_vec())
+}
+
+/// List OpenCode 1.x sessions through `opencode session list --format json` when OpenCode's
+/// SQLite store exists. Sessions are addressed as `opencode://<id>`.
+pub fn discover_via_cli(roots: &HarnessRoots, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) {
+    let data_dir = roots
+        .opencode_storage_dir
+        .as_ref()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("opencode")));
+    let Some(data_dir) = data_dir else { return };
+    if !data_dir.join("opencode.db").is_file() || !is_binary_installed(&opencode_bin()) {
+        return;
+    }
+    let Ok(res) = std::process::Command::new(opencode_bin())
+        .args(["session", "list", "--format", "json"])
+        .current_dir(repo_cwd)
+        .output()
+    else {
+        return;
+    };
+    if !res.status.success() {
+        return;
+    }
+    let start = res.stdout.iter().position(|&b| b == b'[').unwrap_or(0);
+    let Ok(list) = serde_json::from_slice::<Vec<Value>>(&res.stdout[start..]) else { return };
+    for s in list {
+        let Some(id) = s.get("id").and_then(|v| v.as_str()) else { continue };
+        let cwd = s.get("directory").and_then(|v| v.as_str()).map(PathBuf::from);
+        let updated = s.get("updated").and_then(|v| v.as_u64()).unwrap_or(0) / 1000;
+        out.push(DiscoveredSession {
+            harness: Harness::OpenCode,
+            session_id: id.to_string(),
+            path: PathBuf::from(format!("opencode://{}", id)),
+            matches_repo: cwd_matches_repo(cwd.as_deref(), repo_cwd),
+            cwd,
+            size_bytes: 0,
+            modified_epoch_secs: updated,
+        });
+    }
+}
+
 pub fn discover(root: &Path, repo_cwd: &Path, out: &mut Vec<DiscoveredSession>) {
     let mut files = Vec::new();
     walk_files(

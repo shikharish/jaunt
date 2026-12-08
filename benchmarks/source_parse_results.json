@@ -1,0 +1,65 @@
+{
+  "generated_at": "2026-12-08T15:46:10+0530",
+  "results": [
+    {
+      "target": "claude",
+      "harness_version": "2.1.337 (Claude Code)",
+      "harness_exit": 0,
+      "harness_reply_ok": true,
+      "native_file": "f50a410f-cdbd-433a-8787-5b092a5e51bc.jsonl",
+      "parsed_turns": 5,
+      "checks": {
+        "user prompt": true,
+        "tool command": true,
+        "tool output": true,
+        "final reply": true
+      },
+      "pass": true
+    },
+    {
+      "target": "codex",
+      "harness_version": "codex-cli 0.174.0",
+      "harness_exit": 0,
+      "harness_reply_ok": true,
+      "native_file": "rollout-2026-12-08T15-46-04-01a25527-3e61-73b0-b2f2-6774d96663ca.jsonl",
+      "parsed_turns": 6,
+      "checks": {
+        "user prompt": true,
+        "tool command": true,
+        "tool output": true,
+        "final reply": true
+      },
+      "pass": true
+    },
+    {
+      "target": "opencode",
+      "harness_version": "1.19.6",
+      "harness_exit": 0,
+      "harness_reply_ok": true,
+      "native_file": "opencode-export.json",
+      "parsed_turns": 5,
+      "checks": {
+        "user prompt": true,
+        "tool command": true,
+        "tool output": true,
+        "final reply": true
+      },
+      "pass": true
+    },
+    {
+      "target": "pi",
+      "harness_version": "1.8.0",
+      "harness_exit": 0,
+      "harness_reply_ok": true,
+      "native_file": "2026-12-08T10-16-10-308Z_01a25527-5344-7001-85cb-c9f5b238f59f.jsonl",
+      "parsed_turns": 5,
+      "checks": {
+        "user prompt": true,
+        "tool command": true,
+        "tool output": true,
+        "final reply": true
+      },
+      "pass": true
+    }
+  ]
+}

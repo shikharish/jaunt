@@ -249,6 +249,14 @@ pub fn detect_harness(path: &Path, bytes: &[u8]) -> Result<Harness> {
 
 /// Parse any session file (with optional explicit harness override) into canonical `RelayBundle`.
 pub fn parse_session_file(path: &Path, explicit_format: Option<Harness>) -> Result<RelayBundle> {
+    // `opencode://<session-id>`: OpenCode 1.x keeps sessions in SQLite; read them via `opencode export`.
+    if let Some(id) = path.to_str().and_then(|p| p.strip_prefix("opencode://")) {
+        let bytes = opencode::export_via_cli(id)?;
+        let mut bundle = parse_session_bytes(Harness::OpenCode, &bytes, None)?;
+        bundle.source_path = Some(path.to_path_buf());
+        bundle.recompute_stats();
+        return Ok(bundle);
+    }
     let bytes = fs::read(path)
         .with_context(|| format!("failed to read session file '{}'", path.display()))?;
 
@@ -357,6 +365,9 @@ pub fn discover_sessions(
     };
 
     for h in targets {
+        if h == Harness::OpenCode {
+            opencode::discover_via_cli(roots, &canonical_cwd, &mut found);
+        }
         let Some(root) = roots.dir_for(h) else {
             continue;
         };
