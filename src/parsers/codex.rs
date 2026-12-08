@@ -483,20 +483,9 @@ pub fn write(
     for turn in &bundle.turns {
         let ts = turn.timestamp.clone().unwrap_or_else(|| now_iso.clone());
 
-        if let Some(ref th) = turn.thinking {
-            if !th.is_empty() {
-                write_obj(&json!({
-                    "timestamp": ts,
-                    "type": "response_item",
-                    "payload": {
-                        "type": "reasoning",
-                        "summary": [{ "type": "summary_text", "text": th }]
-                    }
-                }))?;
-            }
-        }
-
-        if !turn.text.is_empty() {
+        // No reasoning items: real reasoning items carry encrypted content issued by the provider,
+        // which relay cannot produce. Reasoning from the old session is left out.
+        if !turn.text.trim().is_empty() {
             let (role_str, text_type) = match turn.role {
                 Role::User => ("user", "input_text"),
                 Role::Assistant => ("assistant", "output_text"),

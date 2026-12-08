@@ -47,6 +47,12 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
     // If this bundle was itself parsed from a previous Relay handoff, seed state from it first
     // so multi-hop teleportation (e.g. Claude -> Codex -> Pi) never loses prior critical state.
     seed_state_from_existing_handoffs(&bundle.turns, &mut state);
+    // Turns that relay copied in alongside the newest earlier handoff are OLDER than that handoff's
+    // state (the header was written after them). Only turns after them may resolve a failure the
+    // header recorded. The header says how many such turns follow it.
+    let newer_than_header_from: usize = handoff_history_end(&bundle.turns);
+    let seeded_failure_keys: HashSet<String> =
+        state.failing_commands.iter().map(|f| command_key(&f.command)).collect();
 
     // Map tool_call_id -> (tool_name, ToolKind, command/path hint)
     let mut call_index: HashMap<String, (String, ToolKind, String)> = HashMap::new();
@@ -78,7 +84,7 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
     let mut seen_failures: HashSet<String> = state
         .failing_commands
         .iter()
-        .map(|f| format!("{}::{}", f.command, preview_label(&f.error_output, 80)))
+        .map(|f| failure_key(&f.command, &f.error_output))
         .collect();
 
     for turn in &bundle.turns {
@@ -171,9 +177,14 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
             // A later successful run of the same command resolves its earlier failures:
             // stale errors would otherwise crowd the handoff and mislead the next agent.
             if !failed && call_kind == ToolKind::Shell && !cmd_hint.is_empty() {
-                let key = normalize_command(&cmd_hint);
-                state.failing_commands.retain(|f| normalize_command(&f.command) != key);
-                let prefix = format!("{}::", cmd_hint);
+                let key = command_key(&cmd_hint);
+                let position = bundle.turns.iter().position(|t| std::ptr::eq(t, turn)).unwrap_or(0);
+                let may_resolve_seeded = position >= newer_than_header_from;
+                state.failing_commands.retain(|f| {
+                    let k = command_key(&f.command);
+                    k != key || (seeded_failure_keys.contains(&k) && !may_resolve_seeded)
+                });
+                let prefix = format!("{}::", command_key(&cmd_hint));
                 seen_failures.retain(|k| !k.starts_with(&prefix));
             }
 
@@ -186,7 +197,7 @@ pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_b
                         extract_command_from_output(&tr.content)
                             .unwrap_or_else(|| call_name.clone())
                     };
-                    let dedup_key = format!("{}::{}", command, preview_label(&error_excerpt, 80));
+                    let dedup_key = failure_key(&command, &error_excerpt);
                     if seen_failures.insert(dedup_key) {
                         state.failing_commands.push(FailingCommand {
                             command,
@@ -317,13 +328,17 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     const RECENT_RESULT_MAX_CHARS: usize = 1600;
     let total_results: usize = raw.turns.iter().map(|t| t.tool_results.len()).sum();
     let mut result_seq = 0usize;
+    // In fit mode only the newest earlier handoff is kept (it already carries the older ones' state).
+    let last_handoff_idx = raw.turns.iter().rposition(|t| is_relay_handoff_text(&t.text));
 
     for (idx, turn) in raw.turns.iter().enumerate() {
         if opts.drop_system_prompts && turn.role == Role::System {
             continue;
         }
-        // Skip previous relay handoff envelopes because we emit a fresh consolidated one
-        if is_relay_handoff_text(&turn.text) {
+        // Skip previous relay handoff envelopes because we emit a fresh consolidated one, except when
+        // the whole session fits: then the slim header has no state sections and the old header is
+        // the only carrier of earlier state (multi-hop), so it stays.
+        if is_relay_handoff_text(&turn.text) && (!fits || Some(idx) != last_handoff_idx) {
             continue;
         }
 
@@ -354,7 +369,7 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
             } else {
                 estimate_json_tokens(&tc.arguments)
             };
-            if arg_toks > 180 {
+            if arg_toks > 180 && !fits {
                 tool_calls.push(ToolCall {
                     id: tc.id.clone(),
                     name: tc.name.clone(),
@@ -512,9 +527,13 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     // 1. Recent active tail turns (newest -> oldest) that contain user prompts, assistant replies, or failing tool results
     // 2. Any earlier failing tool turn not already in tail
     // 3. Earlier user turns if room remains
-    let remaining_budget = opts.budget_tokens.saturating_sub(handoff_tokens);
+    let remaining_budget = opts.budget_tokens.saturating_sub(handoff_tokens + 16);
     let mut selected_turns = select_turns_within_budget(&processed_turns, remaining_budget, opts.preserve_recent_turns);
     expand_with_spare_budget(&mut selected_turns, raw, remaining_budget);
+
+    repair_tool_pairs(&mut selected_turns);
+    // Record how many earlier turns follow the header, so a later hop knows they predate it.
+    handoff_md.push_str(&format!("\n{}{} -->\n", KEPT_MARKER, selected_turns.len()));
 
     // Re-index selected turns cleanly (turn 0 is the structured handoff turn, followed by kept turns)
     let mut final_turns = Vec::with_capacity(selected_turns.len() + 1);
@@ -561,6 +580,7 @@ pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
     };
 
     out.recompute_stats();
+    enforce_budget(&mut out, opts.budget_tokens);
     let compacted_tokens = out.stats.total;
     let saved_tokens = original_tokens.saturating_sub(compacted_tokens);
     let reduction_pct = if original_tokens > 0 {
@@ -889,6 +909,121 @@ fn expand_with_spare_budget(selected: &mut [Turn], raw: &RelayBundle, budget: us
     }
 }
 
+
+/// Native session formats are replayed to model APIs that reject a tool result without its call and
+/// (except at the very end) a call without its result. Damaged or truncated logs can contain both,
+/// so: results whose call is missing are dropped, and calls whose result is missing get a short
+/// placeholder result (unless they are in the final turn, where the session simply stopped).
+fn repair_tool_pairs(turns: &mut Vec<Turn>) {
+    let calls: HashSet<String> = turns
+        .iter()
+        .flat_map(|t| t.tool_calls.iter().map(|c| c.id.clone()))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut answered: HashSet<String> = HashSet::new();
+    for t in turns.iter_mut() {
+        t.tool_results.retain(|r| r.tool_call_id.is_empty() || calls.contains(&r.tool_call_id));
+        for r in &t.tool_results {
+            answered.insert(r.tool_call_id.clone());
+        }
+    }
+    let last = turns.len().saturating_sub(1);
+    let mut i = 0;
+    while i < turns.len() {
+        if i >= last {
+            break;
+        }
+        let missing: Vec<(String, String, ToolKind)> = turns[i]
+            .tool_calls
+            .iter()
+            .filter(|c| !c.id.is_empty() && !answered.contains(&c.id))
+            .map(|c| (c.id.clone(), c.name.clone(), c.kind))
+            .collect();
+        if !missing.is_empty() {
+            let results: Vec<ToolResult> = missing
+                .into_iter()
+                .map(|(id, name, kind)| ToolResult {
+                    tool_call_id: id,
+                    tool_name: name,
+                    kind,
+                    content: "[no result recorded in the original session]".to_string(),
+                    is_error: false,
+                    exit_code: None,
+                    duration_ms: None,
+                    folded: true,
+                    original_tokens: 0,
+                })
+                .collect();
+            let idx = turns[i].index;
+            turns.insert(
+                i + 1,
+                Turn {
+                    index: idx,
+                    role: Role::Tool,
+                    timestamp: turns[i].timestamp.clone(),
+                    text: String::new(),
+                    thinking: None,
+                    tool_calls: Vec::new(),
+                    tool_results: results,
+                    usage: None,
+                },
+            );
+            i += 1;
+        }
+        i += 1;
+    }
+    // drop turns that became empty
+    turns.retain(|t| !(t.text.trim().is_empty() && t.thinking.is_none() && t.tool_calls.is_empty() && t.tool_results.is_empty()));
+}
+
+
+/// Last line of defence for `--budget`: token estimates of clipped text can drift, so if the total
+/// is still over, drop the oldest kept turns (a tool call together with its results), then cut the
+/// header, until it fits. Keeps the header's kept-turns marker accurate.
+fn enforce_budget(out: &mut RelayBundle, budget: usize) {
+    let mut rounds = 0;
+    while out.stats.total > budget && rounds < 2000 {
+        rounds += 1;
+        if out.turns.len() > 1 {
+            let removed = out.turns.remove(1);
+            let ids: HashSet<String> = removed.tool_calls.iter().map(|c| c.id.clone()).collect();
+            if !ids.is_empty() {
+                for t in out.turns.iter_mut().skip(1) {
+                    t.tool_results.retain(|r| !ids.contains(&r.tool_call_id));
+                }
+                let mut first = true;
+                out.turns.retain(|t| {
+                    let keep = first
+                        || !(t.text.trim().is_empty() && t.thinking.is_none() && t.tool_calls.is_empty() && t.tool_results.is_empty());
+                    first = false;
+                    keep
+                });
+            }
+        } else if let Some(h) = out.turns.first_mut() {
+            let keep = h.text.len() * 9 / 10;
+            if keep < 64 {
+                break;
+            }
+            h.text = safe_truncate_utf8(&h.text, keep);
+            h.text.push_str("\n... [handoff capped to strict --budget ceiling]\n");
+        }
+        out.recompute_stats();
+    }
+    if rounds > 0 {
+        if let Some(h) = out.turns.first_mut() {
+            if let Some(i) = h.text.rfind(KEPT_MARKER) {
+                h.text.truncate(i);
+                let kept = out.turns.len() - 1;
+                out.turns[0].text.push_str(&format!("{}{} -->\n", KEPT_MARKER, kept));
+            }
+        }
+        for (i, t) in out.turns.iter_mut().enumerate() {
+            t.index = i;
+        }
+        out.recompute_stats();
+    }
+}
+
 fn select_turns_within_budget(
     turns: &[Turn],
     remaining_budget: usize,
@@ -999,6 +1134,20 @@ fn select_turns_within_budget(
         }
     }
     out
+}
+
+const KEPT_MARKER: &str = "<!-- relay-kept-turns: ";
+
+/// Index of the first turn that is newer than the newest relay handoff in `turns` (0 if none).
+fn handoff_history_end(turns: &[Turn]) -> usize {
+    let Some(pos) = turns.iter().rposition(|t| is_relay_handoff_text(&t.text)) else { return 0 };
+    let kept = turns[pos]
+        .text
+        .rfind(KEPT_MARKER)
+        .and_then(|i| turns[pos].text[i + KEPT_MARKER.len()..].split_whitespace().next().map(str::to_string))
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(0);
+    pos + 1 + kept
 }
 
 pub fn is_relay_handoff_text(s: &str) -> bool {
@@ -1339,9 +1488,23 @@ pub fn extract_shell_write_targets(cmd: &str) -> Vec<String> {
     out
 }
 
-fn normalize_command(cmd: &str) -> String {
-    cmd.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Commands are compared on their first 100 characters with whitespace collapsed, because a
+/// handoff header shows long commands clipped to one line; the re-read copy must match the original.
+fn command_key(cmd: &str) -> String {
+    one_line_clip(cmd, 100).trim_end_matches('…').to_string()
 }
+
+/// One failure = command + its first meaningful error line. Clipping and re-reading a header can
+/// change the rest of the output, but not its first error line, so re-read copies still match.
+fn failure_key(cmd: &str, err: &str) -> String {
+    let first = err
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("..."))
+        .unwrap_or("");
+    format!("{}::{}", command_key(cmd), one_line_clip(first, 60).trim_end_matches('…'))
+}
+
 
 /// One-line, length-capped label for a (possibly multi-line) command or argument.
 pub fn one_line_clip(s: &str, max_chars: usize) -> String {

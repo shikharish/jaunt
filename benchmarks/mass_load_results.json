@@ -1,0 +1,53 @@
+{
+ "generated_at": "2026-12-08T16:31:25+0530",
+ "budget_tokens": 12000,
+ "sessions": 93,
+ "by_kind": {
+  "pi-real": 31,
+  "agy-real": 40,
+  "pi-fresh-coding": 12,
+  "pi-mid-task": 10
+ },
+ "harness_versions": {
+  "claude": "2.1.337 (Claude Code)",
+  "codex": "codex-cli 0.174.0",
+  "opencode": "1.19.6",
+  "pi": "1.8.0"
+ },
+ "seconds": 65,
+ "by_target": {
+  "claude": {
+   "pairs": 93,
+   "ok": 93,
+   "violations": {},
+   "failure_stages": {},
+   "latest_user_reached": 93,
+   "median_request_tokens": 17451
+  },
+  "codex": {
+   "pairs": 93,
+   "ok": 93,
+   "violations": {},
+   "failure_stages": {},
+   "latest_user_reached": 93,
+   "median_request_tokens": 15903
+  },
+  "opencode": {
+   "pairs": 93,
+   "ok": 93,
+   "violations": {},
+   "failure_stages": {},
+   "latest_user_reached": 93,
+   "median_request_tokens": 12935
+  },
+  "pi": {
+   "pairs": 93,
+   "ok": 93,
+   "violations": {},
+   "failure_stages": {},
+   "latest_user_reached": 93,
+   "median_request_tokens": 6186
+  }
+ },
+ "failures": []
+}

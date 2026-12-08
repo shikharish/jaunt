@@ -27,11 +27,104 @@ _counter = itertools.count(1)
 _lock = threading.Lock()
 
 
-def _save(kind, path, body):
+STRICT = os.environ.get("MOCK_STRICT", "1") == "1"
+# Replay mode: MOCK_SCRIPT points to a JSON list of steps [{"text": str, "tool": {"name", "input"}}, ...].
+# The step to play is the number of tool results already in the request, so a real CLI executes each
+# scripted tool call for real and writes a genuine native session. Requests without tools get plain text.
+SCRIPT = json.load(open(os.environ["MOCK_SCRIPT"])) if os.environ.get("MOCK_SCRIPT") else None
+
+
+def script_step(n_results):
+    return SCRIPT[min(n_results, len(SCRIPT) - 1)]
+
+
+def validate_anthropic(body):
+    """Structural rules the real Messages API enforces with a 400 (subset that matters for resumed history)."""
+    v = []
+    msgs = body.get("messages") or []
+    if not msgs:
+        v.append("no messages")
+        return v
+    if msgs[0].get("role") != "user":
+        v.append("first message is not from the user")
+    for i, m in enumerate(msgs):
+        role = m.get("role")
+        if role not in ("user", "assistant", "system"):  # 2026 API accepts mid-conversation system messages
+            v.append(f"messages.{i}: invalid role {role!r}")
+        content = m.get("content")
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else (content or [])
+        if not blocks and role != "system" and not (i == len(msgs) - 1 and role == "assistant"):
+            v.append(f"messages.{i}: empty content")
+        for b in blocks:
+            t = b.get("type")
+            if t == "text" and not str(b.get("text", "")).strip():
+                v.append(f"messages.{i}: text content blocks must contain non-whitespace text")
+            if t == "thinking" and not b.get("signature"):
+                v.append(f"messages.{i}: thinking block without signature")
+            if t == "tool_use" and (not b.get("id") or not b.get("name") or not isinstance(b.get("input"), dict)):
+                v.append(f"messages.{i}: malformed tool_use")
+            if t == "tool_use" and role != "assistant":
+                v.append(f"messages.{i}: tool_use outside an assistant message")
+            if t == "tool_result" and role != "user":
+                v.append(f"messages.{i}: tool_result outside a user message")
+        # pairing: every tool_use must be answered in the next message, every tool_result must answer the previous one
+        if role == "assistant":
+            uses = [b.get("id") for b in blocks if b.get("type") == "tool_use"]
+            if uses:
+                nxt = msgs[i + 1] if i + 1 < len(msgs) else None
+                nb = (nxt or {}).get("content") or []
+                nb = [] if isinstance(nb, str) else nb
+                answered = {b.get("tool_use_id") for b in nb if b.get("type") == "tool_result"}
+                missing = [u for u in uses if u not in answered]
+                if nxt is not None and missing:
+                    v.append(f"messages.{i}: tool_use ids without tool_result immediately after: {len(missing)}")
+        if role == "user":
+            results = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"]
+            if results:
+                prev = msgs[i - 1] if i > 0 else {}
+                pb = prev.get("content") or []
+                pb = [] if isinstance(pb, str) else pb
+                ids = {b.get("id") for b in pb if b.get("type") == "tool_use"} if prev.get("role") == "assistant" else set()
+                orphans = [r for r in results if r not in ids]
+                if orphans:
+                    v.append(f"messages.{i}: tool_result without matching tool_use in previous message: {len(orphans)}")
+    return v
+
+
+def validate_responses(body):
+    """Structural rules of the OpenAI Responses API for resumed input items."""
+    v = []
+    items = body.get("input") or []
+    if isinstance(items, str):
+        return v
+    calls = set()
+    for i, it in enumerate(items):
+        t = it.get("type", "message")
+        if t == "function_call":
+            if not it.get("call_id") or not it.get("name") or not isinstance(it.get("arguments"), str):
+                v.append(f"input.{i}: malformed function_call")
+            calls.add(it.get("call_id"))
+        elif t == "function_call_output":
+            if it.get("call_id") not in calls:
+                v.append(f"input.{i}: function_call_output without a preceding function_call")
+            if not isinstance(it.get("output"), (str, list)):
+                v.append(f"input.{i}: function_call_output.output must be a string or list")
+        elif t == "message":
+            role = it.get("role")
+            for c in it.get("content") or []:
+                ct = c.get("type")
+                if role == "assistant" and ct not in ("output_text", "refusal"):
+                    v.append(f"input.{i}: assistant content type {ct!r}")
+                if role in ("user", "developer", "system") and ct not in ("input_text", "input_image", "input_file"):
+                    v.append(f"input.{i}: {role} content type {ct!r}")
+    return v
+
+
+def _save(kind, path, body, violations=None):
     with _lock:
         n = next(_counter)
     with open(os.path.join(LOG_DIR, f"{n:04d}-{kind}.json"), "w") as f:
-        json.dump({"path": path, "kind": kind, "body": body}, f)
+        json.dump({"path": path, "kind": kind, "body": body, "violations": violations or []}, f)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -95,10 +188,18 @@ class Handler(BaseHTTPRequestHandler):
             _save("anthropic-count", p, body)
             return self._json({"input_tokens": 1000})
         if p.endswith("/messages"):
-            _save("anthropic", p, body)
+            viol = validate_anthropic(body)
+            _save("anthropic", p, body, viol)
+            if viol and STRICT:
+                return self._json({"type": "error", "error": {"type": "invalid_request_error",
+                                                             "message": "; ".join(viol[:3])}}, status=400)
             return self._anthropic(body)
         if p.endswith("/responses"):
-            _save("responses", p, body)
+            viol = validate_responses(body)
+            _save("responses", p, body, viol)
+            if viol and STRICT:
+                return self._json({"error": {"type": "invalid_request_error", "message": "; ".join(viol[:3])}},
+                                  status=400)
             return self._responses(body)
         if p.endswith("/chat/completions"):
             _save("chat", p, body)
@@ -111,6 +212,31 @@ class Handler(BaseHTTPRequestHandler):
         model = body.get("model", "mock-model")
         usage = {"input_tokens": 100, "output_tokens": 5, "cache_creation_input_tokens": 0,
                  "cache_read_input_tokens": 0}
+        if SCRIPT is not None and body.get("stream") and body.get("tools"):
+            step = script_step(json.dumps(body.get("messages", [])).count('"tool_result"'))
+            blocks, events = [], []
+            idx = 0
+            events.append(("message_start", {"type": "message_start", "message": {
+                "id": "msg_s", "type": "message", "role": "assistant", "model": model, "content": [],
+                "stop_reason": None, "stop_sequence": None, "usage": usage}}))
+            if step.get("text"):
+                events += [("content_block_start", {"type": "content_block_start", "index": idx,
+                                                    "content_block": {"type": "text", "text": ""}}),
+                           ("content_block_delta", {"type": "content_block_delta", "index": idx,
+                                                    "delta": {"type": "text_delta", "text": step["text"]}}),
+                           ("content_block_stop", {"type": "content_block_stop", "index": idx})]
+                idx += 1
+            tool = step.get("tool")
+            if tool:
+                events += [("content_block_start", {"type": "content_block_start", "index": idx, "content_block": {
+                    "type": "tool_use", "id": f"toolu_s{idx}_{len(json.dumps(body))}", "name": tool["name"], "input": {}}}),
+                           ("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": {
+                               "type": "input_json_delta", "partial_json": json.dumps(tool["input"])}}),
+                           ("content_block_stop", {"type": "content_block_stop", "index": idx})]
+            events += [("message_delta", {"type": "message_delta", "delta": {
+                "stop_reason": "tool_use" if tool else "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}}),
+                       ("message_stop", {"type": "message_stop"})]
+            return self._sse(events)
         # Schema-capture mode: if the user asks for MOCK_TOOL_CALL and no tool result exists yet,
         # answer with one bash tool call so the harness records a real tool round-trip.
         text = json.dumps(body.get("messages", []))
@@ -152,6 +278,26 @@ class Handler(BaseHTTPRequestHandler):
     def _responses(self, body):
         model = body.get("model", "mock-model")
         text_in = json.dumps(body.get("input", []))
+        if SCRIPT is not None and body.get("tools"):
+            step = script_step(text_in.count('"function_call_output"'))
+            usage = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
+                     "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 105}
+            items = []
+            if step.get("text"):
+                items.append({"type": "message", "id": "msg_s", "role": "assistant", "status": "completed",
+                              "content": [{"type": "output_text", "text": step["text"], "annotations": []}]})
+            if step.get("tool"):
+                items.append({"type": "function_call", "id": f"fc_s{len(text_in)}", "call_id": f"call_s{len(text_in)}",
+                              "name": step["tool"]["name"], "arguments": json.dumps(step["tool"]["input"]),
+                              "status": "completed"})
+            resp = {"id": "resp_s", "object": "response", "model": model, "status": "in_progress", "output": []}
+            ev = [("response.created", {"type": "response.created", "response": resp})]
+            for k, it in enumerate(items):
+                ev.append(("response.output_item.added", {"type": "response.output_item.added", "output_index": k, "item": it}))
+                ev.append(("response.output_item.done", {"type": "response.output_item.done", "output_index": k, "item": it}))
+            ev.append(("response.completed", {"type": "response.completed",
+                                              "response": dict(resp, status="completed", output=items, usage=usage)}))
+            return self._sse(ev)
         if "MOCK_TOOL_CALL" in text_in and "function_call_output" not in text_in:
             name = os.environ.get("MOCK_TOOL_NAME", "shell")
             args = os.environ.get("MOCK_TOOL_ARGS") or json.dumps({"command": ["bash", "-lc", "echo mock-tool-output"]})

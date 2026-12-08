@@ -356,6 +356,44 @@ pub fn opencode_project_id(cwd: &Path) -> String {
     ids.first().map(|s| s.to_string()).unwrap_or_else(|| "global".to_string())
 }
 
+/// The model the imported session continues with. OpenCode fails with "model not found" when a
+/// session names a model its providers don't have (e.g. an Antigravity model), so: keep the model of
+/// an OpenCode source session; otherwise use OpenCode's configured default (`model` in
+/// opencode.json); otherwise map Claude/GPT model names to their provider; otherwise fall back.
+fn opencode_model(bundle: &RelayBundle) -> (String, String) {
+    let split = |m: &str| m.split_once('/').map(|(p, id)| (p.to_string(), id.to_string()));
+    if bundle.source_harness == Harness::OpenCode {
+        if let Some(pm) = bundle.model.as_deref().and_then(split) {
+            return pm;
+        }
+    }
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| crate::parsers::home_dir().map(|h| h.join(".config")));
+    if let Some(dir) = config_dir {
+        for name in ["opencode.json", "opencode.jsonc", "config.json"] {
+            let Ok(text) = fs::read_to_string(dir.join("opencode").join(name)) else { continue };
+            // tolerate // comments in .jsonc
+            let cleaned: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            if let Ok(v) = serde_json::from_str::<Value>(&cleaned) {
+                if let Some(pm) = v.get("model").and_then(|m| m.as_str()).and_then(split) {
+                    return pm;
+                }
+            }
+        }
+    }
+    if let Some(m) = bundle.model.as_deref() {
+        let id = m.rsplit('/').next().unwrap_or(m);
+        if id.starts_with("claude") {
+            return ("anthropic".to_string(), id.to_string());
+        }
+        if id.starts_with("gpt") || id.starts_with("o3") || id.starts_with("o4") {
+            return ("openai".to_string(), id.to_string());
+        }
+    }
+    ("anthropic".to_string(), "claude-sonnet-5-5".to_string())
+}
+
 /// Writes an `opencode export`-compatible JSON document (OpenCode 1.x stores sessions in SQLite,
 /// so the supported way in is `opencode import <file>`; the resume command does exactly that).
 pub fn write(
@@ -391,13 +429,7 @@ pub fn write(
     }
 
     let cwd_str = bundle.cwd.to_string_lossy().into_owned();
-    let (provider_id, model_id) = match bundle.model.as_deref() {
-        Some(m) => match m.split_once('/') {
-            Some((p, id)) => (p.to_string(), id.to_string()),
-            None => ("anthropic".to_string(), m.to_string()),
-        },
-        None => ("anthropic".to_string(), "claude-sonnet-5-5".to_string()),
-    };
+    let (provider_id, model_id) = opencode_model(bundle);
 
     let mut results_by_call: std::collections::HashMap<&str, &ToolResult> =
         std::collections::HashMap::new();
@@ -463,14 +495,9 @@ pub fn write(
             parts.push(v);
         };
 
-        if !is_user {
-            if let Some(ref th) = turn.thinking {
-                if !th.is_empty() {
-                    part(json!({ "type": "reasoning", "text": th, "time": { "start": ts, "end": ts } }));
-                }
-            }
-        }
-        if !turn.text.is_empty() {
+        // No reasoning parts: OpenCode drops unsigned reasoning when it sends history to Anthropic,
+        // which can leave an empty assistant message that the API rejects.
+        if !turn.text.trim().is_empty() {
             part(json!({ "type": "text", "text": turn.text, "time": { "start": ts, "end": ts } }));
         }
         for tc in &turn.tool_calls {

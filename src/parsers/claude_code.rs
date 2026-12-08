@@ -359,7 +359,7 @@ pub fn write(
             }),
             Role::User => {
                 let mut blocks: Vec<Value> = Vec::new();
-                if !turn.text.is_empty() {
+                if !turn.text.trim().is_empty() {
                     blocks.push(json!({ "type": "text", "text": turn.text }));
                 }
                 for tr in &turn.tool_results {
@@ -417,10 +417,9 @@ pub fn write(
             }
             Role::Assistant => {
                 let mut blocks: Vec<Value> = Vec::new();
-                if let Some(ref th) = turn.thinking {
-                    blocks.push(json!({ "type": "thinking", "thinking": th }));
-                }
-                if !turn.text.is_empty() {
+                // No `thinking` blocks: the Anthropic API rejects thinking without the signature it issued,
+                // and relay cannot produce one. Reasoning from the old session is left out.
+                if !turn.text.trim().is_empty() {
                     blocks.push(json!({ "type": "text", "text": turn.text }));
                 }
                 for tc in &turn.tool_calls {
@@ -450,6 +449,15 @@ pub fn write(
             }
         };
 
+        // A message with no content blocks is rejected by the API; leave it out entirely.
+        if record
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(|c| c.as_array())
+            .is_some_and(|c| c.is_empty())
+        {
+            continue;
+        }
         let line = serde_json::to_string(&record)?;
         w.write_all(line.as_bytes())?;
         w.write_all(b"\n")?;
