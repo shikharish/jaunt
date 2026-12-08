@@ -2,7 +2,7 @@
 name = "relay"
 version = "0.1.0"
 edition = "2024"
-description = "Blazing-fast, zero-cloud Rust CLI for lossless local coding-agent session teleportation and parallel model racing across Claude Code, Codex, Pi, OpenCode, and Antigravity."
+description = "Move a coding-agent session between Claude Code, Codex, Pi, OpenCode and Antigravity, cut to a token budget without model calls."
 license = "MIT"
 readme = "README.md"
 keywords = ["cli", "ai-agents", "claude-code", "codex", "devtools"]

@@ -1,0 +1,176 @@
+{
+  "coding_unseen": {
+    "sessions": 6,
+    "budget_tokens": 2000,
+    "repetitions": 3,
+    "answerer": "anthropic/claude-sonnet-5-5",
+    "question_writer_and_judge": "anthropic/claude-opus-5-5",
+    "strategies": {
+      "relay": {
+        "score_pct": 81.0,
+        "ci95": [
+          75.0,
+          88.9
+        ],
+        "median_tokens": 1753
+      },
+      "relay_old": {
+        "score_pct": 60.6,
+        "ci95": [
+          45.8,
+          73.2
+        ],
+        "median_tokens": 1583,
+        "relay_minus_this_pct": 20.4,
+        "relay_minus_this_ci95": [
+          12.5,
+          30.1
+        ]
+      },
+      "tail": {
+        "score_pct": 81.0,
+        "ci95": [
+          74.1,
+          87.0
+        ],
+        "median_tokens": 2000,
+        "relay_minus_this_pct": -0.0,
+        "relay_minus_this_ci95": [
+          -7.0,
+          6.9
+        ]
+      },
+      "summary": {
+        "score_pct": 85.2,
+        "ci95": [
+          77.3,
+          92.6
+        ],
+        "median_tokens": 1017,
+        "relay_minus_this_pct": -4.2,
+        "relay_minus_this_ci95": [
+          -11.1,
+          3.3
+        ]
+      }
+    },
+    "relay_median_ms": 8.0,
+    "summary_median_secs": 14.1
+  },
+  "research_unseen": {
+    "sessions": 13,
+    "budget_tokens": 8000,
+    "repetitions": 3,
+    "answerer": "anthropic/claude-sonnet-5-5",
+    "question_writer_and_judge": "anthropic/claude-opus-5-5",
+    "strategies": {
+      "relay": {
+        "score_pct": 70.9,
+        "ci95": [
+          61.5,
+          79.7
+        ],
+        "median_tokens": 7409
+      },
+      "relay_old": {
+        "score_pct": 61.3,
+        "ci95": [
+          53.8,
+          68.2
+        ],
+        "median_tokens": 1090,
+        "relay_minus_this_pct": 9.6,
+        "relay_minus_this_ci95": [
+          1.9,
+          16.7
+        ]
+      },
+      "tail": {
+        "score_pct": 69.0,
+        "ci95": [
+          58.5,
+          79.9
+        ],
+        "median_tokens": 7996,
+        "relay_minus_this_pct": 1.9,
+        "relay_minus_this_ci95": [
+          -15.4,
+          18.4
+        ]
+      },
+      "summary": {
+        "score_pct": 72.9,
+        "ci95": [
+          68.6,
+          77.1
+        ],
+        "median_tokens": 1433,
+        "relay_minus_this_pct": -1.9,
+        "relay_minus_this_ci95": [
+          -13.0,
+          8.8
+        ]
+      }
+    },
+    "relay_median_ms": 6.6,
+    "summary_median_secs": 21.3
+  },
+  "coding_tuning_set": {
+    "sessions": 6,
+    "budget_tokens": 2000,
+    "repetitions": 3,
+    "answerer": "anthropic/claude-sonnet-5-5",
+    "question_writer_and_judge": "anthropic/claude-opus-5-5",
+    "strategies": {
+      "relay": {
+        "score_pct": 89.4,
+        "ci95": [
+          84.3,
+          94.5
+        ],
+        "median_tokens": 1690
+      },
+      "relay_old": {
+        "score_pct": 59.7,
+        "ci95": [
+          51.4,
+          66.6
+        ],
+        "median_tokens": 1173,
+        "relay_minus_this_pct": 29.7,
+        "relay_minus_this_ci95": [
+          19.5,
+          39.4
+        ]
+      },
+      "tail": {
+        "score_pct": 71.7,
+        "ci95": [
+          60.6,
+          80.1
+        ],
+        "median_tokens": 2000,
+        "relay_minus_this_pct": 17.6,
+        "relay_minus_this_ci95": [
+          11.6,
+          26.4
+        ]
+      },
+      "summary": {
+        "score_pct": 88.4,
+        "ci95": [
+          83.3,
+          93.0
+        ],
+        "median_tokens": 882,
+        "relay_minus_this_pct": 1.0,
+        "relay_minus_this_ci95": [
+          -6.9,
+          8.4
+        ]
+      }
+    },
+    "relay_median_ms": 7.9,
+    "summary_median_secs": 12.8
+  }
+}
