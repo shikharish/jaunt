@@ -1,0 +1,5 @@
+/target
+/.relay
+/.agent-notes
+*.swp
+.DS_Store

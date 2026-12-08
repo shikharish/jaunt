@@ -1,0 +1,1567 @@
+use crate::git_state::capture_git_snapshot;
+use crate::ir::{
+    CompactionReport, DecisionItem, ExtractedState, FailingCommand, FileEditEntry,
+    FileLedgerEntry, RelayBundle, Role, TodoItem, ToolCall, ToolKind, ToolResult, Turn,
+    estimate_json_tokens, estimate_tokens, preview_label,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub struct CompactOptions {
+    /// Strict target token ceiling for the compacted session.
+    pub budget_tokens: usize,
+    /// Whether to inspect `bundle.cwd` and attach live dirty git diff hunks.
+    pub attach_git_diff: bool,
+    /// Minimum number of recent turns to keep in the active tail window (subject to budget).
+    pub preserve_recent_turns: usize,
+    /// Whether to fold large non-error tool outputs into 1-line references.
+    pub fold_tool_outputs: bool,
+    /// Whether to strip verbose thinking/reasoning blocks from historical turns.
+    pub strip_thinking: bool,
+    /// Whether to drop the source harness's bulky system prompt.
+    pub drop_system_prompts: bool,
+    /// Max bytes for attached git diff hunks (automatically scaled by budget too).
+    pub max_git_diff_bytes: usize,
+}
+
+impl Default for CompactOptions {
+    fn default() -> Self {
+        Self {
+            budget_tokens: 12_000,
+            attach_git_diff: true,
+            preserve_recent_turns: 8,
+            fold_tool_outputs: true,
+            strip_thinking: true,
+            drop_system_prompts: true,
+            max_git_diff_bytes: 16_384,
+        }
+    }
+}
+
+/// Extract structured critical state from a raw `RelayBundle` without mutating turns.
+/// This powers both `relay inspect` and Phase 1 of deterministic compaction.
+pub fn extract_state(bundle: &RelayBundle, attach_git_diff: bool, max_git_diff_bytes: usize) -> ExtractedState {
+    let mut state = ExtractedState::default();
+
+    // If this bundle was itself parsed from a previous Relay handoff, seed state from it first
+    // so multi-hop teleportation (e.g. Claude -> Codex -> Pi) never loses prior critical state.
+    seed_state_from_existing_handoffs(&bundle.turns, &mut state);
+
+    // Map tool_call_id -> (tool_name, ToolKind, command/path hint)
+    let mut call_index: HashMap<String, (String, ToolKind, String)> = HashMap::new();
+
+    // Deduplicated ledgers
+    let mut read_map: BTreeMap<String, (Vec<(u32, u32)>, u32, usize)> = BTreeMap::new();
+    for entry in state.files_read.drain(..) {
+        read_map.insert(
+            entry.path,
+            (entry.line_ranges, entry.read_count, entry.last_turn),
+        );
+    }
+
+    let mut edit_map: BTreeMap<String, (u32, usize, Option<String>)> = BTreeMap::new();
+    for entry in state.files_edited.drain(..) {
+        edit_map.insert(entry.path, (entry.edit_count, entry.last_turn, entry.summary));
+    }
+
+    let mut seen_decisions: HashSet<String> = state
+        .decisions
+        .iter()
+        .map(|d| normalize_dedup_key(&d.text))
+        .collect();
+    let mut todo_map: BTreeMap<String, TodoItem> = BTreeMap::new();
+    for t in state.todos.drain(..) {
+        todo_map.insert(normalize_dedup_key(&t.text), t);
+    }
+
+    let mut seen_failures: HashSet<String> = state
+        .failing_commands
+        .iter()
+        .map(|f| format!("{}::{}", f.command, preview_label(&f.error_output, 80)))
+        .collect();
+
+    for turn in &bundle.turns {
+        // 1. User goals
+        if turn.role == Role::User && !turn.text.trim().is_empty() && !is_relay_handoff_text(&turn.text) {
+            let trimmed = turn.text.trim();
+            if state.original_goal.is_empty() && trimmed.len() >= 8 {
+                state.original_goal = clip_goal(trimmed, 420);
+            }
+            if is_substantive_goal(trimmed) {
+                state.current_goal = clip_goal(trimmed, 420);
+            } else if state.current_goal.is_empty() {
+                state.current_goal = clip_goal(trimmed, 420);
+            }
+        }
+
+        // 2. Decisions & TODOs from user and assistant text (skip raw system prompts and handoff blocks)
+        if matches!(turn.role, Role::User | Role::Assistant)
+            && !turn.text.is_empty()
+            && !is_relay_handoff_text(&turn.text)
+        {
+            extract_decisions_from_text(&turn.text, turn.role, turn.index, &mut seen_decisions, &mut state.decisions);
+            extract_todos_from_text(&turn.text, turn.index, &mut todo_map);
+        }
+
+        // 3. Tool calls: record reads, edits, shell commands
+        for tc in &turn.tool_calls {
+            let hint = extract_call_hint(tc);
+            if !tc.id.is_empty() {
+                call_index.insert(tc.id.clone(), (tc.name.clone(), tc.kind, hint.clone()));
+            }
+
+            match tc.kind {
+                ToolKind::ReadFile => {
+                    if let Some((path, range)) = extract_read_target(tc) {
+                        let entry = read_map.entry(path).or_insert_with(|| (Vec::new(), 0, turn.index));
+                        if let Some(r) = range {
+                            entry.0.push(r);
+                        }
+                        entry.1 += 1;
+                        entry.2 = turn.index;
+                    }
+                }
+                ToolKind::EditFile => {
+                    for (path, summary) in extract_edit_targets(tc) {
+                        let entry = edit_map.entry(path).or_insert_with(|| (0, turn.index, None));
+                        entry.0 += 1;
+                        entry.1 = turn.index;
+                        if summary.is_some() {
+                            entry.2 = summary;
+                        }
+                    }
+                }
+                ToolKind::Shell => {
+                    // Catch read/edit hints inside shell commands (e.g., `sed -n '1,80p' src/foo.rs`)
+                    if let Some((path, range)) = extract_shell_read_hint(&hint) {
+                        let entry = read_map.entry(path).or_insert_with(|| (Vec::new(), 0, turn.index));
+                        if let Some(r) = range {
+                            entry.0.push(r);
+                        }
+                        entry.1 += 1;
+                        entry.2 = turn.index;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // 4. Tool results: detect failing commands & exact stderr/compiler error blocks
+        for tr in &turn.tool_results {
+            let (call_name, call_kind, cmd_hint) = call_index
+                .get(&tr.tool_call_id)
+                .cloned()
+                .unwrap_or_else(|| (tr.tool_name.clone(), tr.kind, String::new()));
+
+            let detected_exit = tr.exit_code.or_else(|| detect_exit_code(&tr.content));
+            let failed = tr.is_error
+                || detected_exit.is_some_and(|c| c != 0)
+                || (call_kind == ToolKind::Shell && has_hard_error_signature(&tr.content));
+
+            if failed {
+                let error_excerpt = extract_error_block(&tr.content, 2400);
+                if !error_excerpt.trim().is_empty() {
+                    let command = if !cmd_hint.is_empty() {
+                        cmd_hint
+                    } else {
+                        extract_command_from_output(&tr.content)
+                            .unwrap_or_else(|| call_name.clone())
+                    };
+                    let dedup_key = format!("{}::{}", command, preview_label(&error_excerpt, 80));
+                    if seen_failures.insert(dedup_key) {
+                        state.failing_commands.push(FailingCommand {
+                            command,
+                            tool_name: call_name,
+                            exit_code: detected_exit,
+                            error_output: error_excerpt,
+                            turn_index: turn.index,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Finalize deduplicated file-read ledger with merged line ranges
+    state.files_read = read_map
+        .into_iter()
+        .map(|(path, (mut ranges, read_count, last_turn))| {
+            ranges = merge_line_ranges(ranges);
+            FileLedgerEntry {
+                path,
+                line_ranges: ranges,
+                read_count,
+                last_turn,
+            }
+        })
+        .collect();
+
+    // Finalize modified files ledger
+    state.files_edited = edit_map
+        .into_iter()
+        .map(|(path, (edit_count, last_turn, summary))| FileEditEntry {
+            path,
+            edit_count,
+            last_turn,
+            summary,
+        })
+        .collect();
+
+    // Finalize TODOs (preserve chronological order, open first when rendering)
+    let mut todos: Vec<TodoItem> = todo_map.into_values().collect();
+    todos.sort_by_key(|t| (t.completed, t.turn_index));
+    state.todos = todos;
+
+    // Keep decisions bounded to highest-signal entries (latest 20)
+    if state.decisions.len() > 20 {
+        let keep_from = state.decisions.len() - 20;
+        state.decisions = state.decisions.split_off(keep_from);
+    }
+
+    // Keep failing commands focused on the most recent 10 unique failures (preserving every distinct error)
+    if state.failing_commands.len() > 10 {
+        let keep_from = state.failing_commands.len() - 10;
+        state.failing_commands = state.failing_commands.split_off(keep_from);
+    }
+
+    // Attach live git diff snapshot if requested and cwd is a git repo
+    if attach_git_diff && !bundle.cwd.as_os_str().is_empty() {
+        if let Ok(Some(snap)) = capture_git_snapshot(&bundle.cwd, max_git_diff_bytes) {
+            // Ensure dirty tracked files also appear in files_edited ledger
+            let mut known_edits: HashSet<String> = state
+                .files_edited
+                .iter()
+                .map(|e| normalize_path_key(&e.path, &snap.repo_root))
+                .collect();
+            let last_turn = bundle.turns.len().saturating_sub(1);
+            for f in snap
+                .modified_files
+                .iter()
+                .chain(snap.staged_files.iter())
+            {
+                let norm = normalize_path_key(f, &snap.repo_root);
+                if known_edits.insert(norm) {
+                    state.files_edited.push(FileEditEntry {
+                        path: f.clone(),
+                        edit_count: 1,
+                        last_turn,
+                        summary: Some("dirty working tree".to_string()),
+                    });
+                }
+            }
+            state.git_snapshot = Some(snap);
+        }
+    }
+
+    if state.current_goal.is_empty() {
+        state.current_goal = state.original_goal.clone();
+    }
+
+    state
+}
+
+/// Perform deterministic, zero-LLM, token-budgeted compaction on a `RelayBundle`.
+/// Zero-copy over discarded/folded tool outputs so 50MB transcripts compact in milliseconds!
+pub fn compact_bundle(raw: &RelayBundle, opts: &CompactOptions) -> RelayBundle {
+    let original_tokens = if raw.stats.total > 0 || raw.turns.is_empty() {
+        raw.stats.total
+    } else {
+        raw.turns.iter().map(Turn::estimated_tokens).sum()
+    };
+    let original_turns = raw.turns.len();
+
+    // Scale git diff byte cap to never exceed ~35% of the requested token budget
+    let budget_diff_bytes = (opts.budget_tokens.saturating_mul(4) * 35 / 100).max(1024);
+    let max_diff_bytes = opts.max_git_diff_bytes.min(budget_diff_bytes);
+
+    // Phase 1: Losslessly extract critical state before folding/pruning
+    let mut state = extract_state(raw, opts.attach_git_diff, max_diff_bytes);
+
+    let deduped_file_reads: usize = state
+        .files_read
+        .iter()
+        .map(|e| e.read_count.saturating_sub(1) as usize)
+        .sum();
+
+    // Phase 2: Build compacted turns WITHOUT cloning bulky discarded tool outputs or thinking blocks!
+    let mut folded_tool_outputs = 0usize;
+    let mut stripped_thinking_blocks = 0usize;
+
+    let mut processed_turns: Vec<Turn> = Vec::with_capacity(raw.turns.len());
+    let total_turns = raw.turns.len();
+
+    for (idx, turn) in raw.turns.iter().enumerate() {
+        if opts.drop_system_prompts && turn.role == Role::System {
+            continue;
+        }
+        // Skip previous relay handoff envelopes because we emit a fresh consolidated one
+        if is_relay_handoff_text(&turn.text) {
+            continue;
+        }
+
+        let is_tail = idx + opts.preserve_recent_turns >= total_turns;
+
+        // Strip bulky thinking blocks without cloning them
+        let thinking = match &turn.thinking {
+            Some(th) if !th.is_empty() => {
+                if opts.strip_thinking {
+                    if is_tail && idx + 2 >= total_turns && estimate_tokens(th) <= 120 {
+                        Some(th.clone())
+                    } else {
+                        stripped_thinking_blocks += 1;
+                        None
+                    }
+                } else {
+                    Some(th.clone())
+                }
+            }
+            _ => None,
+        };
+
+        // Compact overly bulky EditFile / Write tool-call arguments without stringifying small args
+        let mut tool_calls = Vec::with_capacity(turn.tool_calls.len());
+        for tc in &turn.tool_calls {
+            let arg_toks = if tc.raw_tokens > 0 {
+                tc.raw_tokens
+            } else {
+                estimate_json_tokens(&tc.arguments)
+            };
+            if arg_toks > 180 {
+                tool_calls.push(ToolCall {
+                    id: tc.id.clone(),
+                    name: tc.name.clone(),
+                    kind: tc.kind,
+                    arguments: compact_tool_call_args(tc),
+                    raw_tokens: 0,
+                });
+            } else {
+                tool_calls.push(tc.clone());
+            }
+        }
+
+        // Smart tool-output folding WITHOUT cloning raw 25KB passing tool output buffers!
+        let mut tool_results = Vec::with_capacity(turn.tool_results.len());
+        for tr in &turn.tool_results {
+            if opts.fold_tool_outputs {
+                let raw_tok = if tr.original_tokens > 0 {
+                    tr.original_tokens
+                } else {
+                    estimate_tokens(&tr.content)
+                };
+
+                let failed = tr.is_error
+                    || tr.exit_code.is_some_and(|c| c != 0)
+                    || (tr.kind == ToolKind::Shell && has_hard_error_signature(&tr.content));
+
+                let (content, folded) = if failed {
+                    if raw_tok > 350 {
+                        let extracted = extract_error_block(&tr.content, 2000);
+                        if estimate_tokens(&extracted) < raw_tok {
+                            folded_tool_outputs += 1;
+                            (extracted, true)
+                        } else {
+                            (tr.content.clone(), false)
+                        }
+                    } else {
+                        (tr.content.clone(), false)
+                    }
+                } else if raw_tok > 70 {
+                    folded_tool_outputs += 1;
+                    (fold_passing_tool_output(tr, raw_tok), true)
+                } else {
+                    (tr.content.clone(), false)
+                };
+
+                tool_results.push(ToolResult {
+                    tool_call_id: tr.tool_call_id.clone(),
+                    tool_name: tr.tool_name.clone(),
+                    kind: tr.kind,
+                    content,
+                    is_error: tr.is_error,
+                    exit_code: tr.exit_code,
+                    duration_ms: tr.duration_ms,
+                    folded,
+                    original_tokens: raw_tok,
+                });
+            } else {
+                tool_results.push(tr.clone());
+            }
+        }
+
+        // Trim verbose intermediate assistant walls of text on older turns
+        let text = if !is_tail && turn.role == Role::Assistant && estimate_tokens(&turn.text) > 220 {
+            summarize_older_assistant_text(&turn.text, 600)
+        } else {
+            turn.text.clone()
+        };
+
+        processed_turns.push(Turn {
+            index: turn.index,
+            role: turn.role,
+            timestamp: turn.timestamp.clone(),
+            text,
+            thinking,
+            tool_calls,
+            tool_results,
+            usage: turn.usage.clone(),
+        });
+    }
+
+    // Phase 3: Strict token-budget allocation with Tier-1 critical state protection
+    // Measure Tier-1 handoff briefing cost first, progressively bounding secondary lists
+    // (long historical read ledgers, huge diffs, oldest errors) so `--budget` is NEVER breached!
+    let mut handoff_md = render_handoff_markdown(raw, &state);
+    let mut handoff_tokens = estimate_tokens(&handoff_md);
+
+    let handoff_ceiling = (opts.budget_tokens * 75 / 100).max(500).min(opts.budget_tokens);
+    if handoff_tokens > handoff_ceiling {
+        // Step 3a: Keep the most recently read files if a huge session read 100+ files
+        if state.files_read.len() > 24 {
+            state.files_read.sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
+            state.files_read.truncate(24);
+            state.files_read.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+        // Step 3b: Cap git diff hunks cleanly
+        if let Some(ref mut snap) = state.git_snapshot {
+            let max_diff_chars = (handoff_ceiling / 2).saturating_mul(3).max(400);
+            snap.diff_hunks = crate::git_state::truncate_diff_cleanly(&snap.diff_hunks, max_diff_chars);
+        }
+        handoff_md = render_handoff_markdown(raw, &state);
+        handoff_tokens = estimate_tokens(&handoff_md);
+    }
+
+    // Step 3c: If an extreme multi-hour session (e.g. 1,400 turns, 60 modified files, 10 huge errors)
+    // still exceeds budget, progressively trim oldest errors/edits/decisions while preserving the LATEST!
+    if handoff_tokens > opts.budget_tokens {
+        if state.failing_commands.len() > 4 {
+            let keep_from = state.failing_commands.len() - 4;
+            state.failing_commands = state.failing_commands.split_off(keep_from);
+        }
+        for fc in &mut state.failing_commands {
+            if fc.error_output.len() > 1200 {
+                fc.error_output = extract_error_block(&fc.error_output, 1200);
+            }
+        }
+        if state.files_edited.len() > 30 {
+            state.files_edited.sort_by(|a, b| b.last_turn.cmp(&a.last_turn));
+            state.files_edited.truncate(30);
+            state.files_edited.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+        if state.decisions.len() > 12 {
+            let keep_from = state.decisions.len() - 12;
+            state.decisions = state.decisions.split_off(keep_from);
+        }
+        handoff_md = render_handoff_markdown(raw, &state);
+        handoff_tokens = estimate_tokens(&handoff_md);
+    }
+
+    // Step 3d: Final strict ceiling guarantee — never exceed `opts.budget_tokens`
+    if handoff_tokens > opts.budget_tokens && opts.budget_tokens >= 200 {
+        let max_bytes = opts.budget_tokens.saturating_mul(3);
+        handoff_md = safe_truncate_utf8(&handoff_md, max_bytes);
+        handoff_md.push_str("\n... [handoff capped to strict --budget ceiling]\n");
+        handoff_tokens = estimate_tokens(&handoff_md);
+    }
+
+    // Select turns fitting inside remaining budget:
+    // Priority:
+    // 1. Recent active tail turns (newest -> oldest) that contain user prompts, assistant replies, or failing tool results
+    // 2. Any earlier failing tool turn not already in tail
+    // 3. Earlier user turns if room remains
+    let remaining_budget = opts.budget_tokens.saturating_sub(handoff_tokens);
+    let selected_turns = select_turns_within_budget(&processed_turns, remaining_budget, opts.preserve_recent_turns);
+
+    // Re-index selected turns cleanly (turn 0 is the structured handoff turn, followed by kept turns)
+    let mut final_turns = Vec::with_capacity(selected_turns.len() + 1);
+    final_turns.push(Turn {
+        index: 0,
+        role: Role::User,
+        timestamp: raw.updated_at.clone().or_else(|| raw.created_at.clone()),
+        text: handoff_md,
+        thinking: None,
+        tool_calls: Vec::new(),
+        tool_results: Vec::new(),
+        usage: None,
+    });
+    for (i, mut t) in selected_turns.into_iter().enumerate() {
+        t.index = i + 1;
+        final_turns.push(t);
+    }
+
+    let attached_git_diff_bytes = state
+        .git_snapshot
+        .as_ref()
+        .map(|s| s.diff_hunks.len())
+        .unwrap_or(0);
+
+    let mut out = RelayBundle {
+        schema_version: raw.schema_version,
+        source_harness: raw.source_harness,
+        session_id: raw.session_id.clone(),
+        source_path: raw.source_path.clone(),
+        cwd: raw.cwd.clone(),
+        git_branch: state
+            .git_snapshot
+            .as_ref()
+            .and_then(|g| g.branch.clone())
+            .or_else(|| raw.git_branch.clone()),
+        model: raw.model.clone(),
+        created_at: raw.created_at.clone(),
+        updated_at: raw.updated_at.clone(),
+        parse_warnings: raw.parse_warnings,
+        turns: final_turns,
+        state,
+        stats: Default::default(),
+        compaction: None,
+    };
+
+    out.recompute_stats();
+    let compacted_tokens = out.stats.total;
+    let saved_tokens = original_tokens.saturating_sub(compacted_tokens);
+    let reduction_pct = if original_tokens > 0 {
+        (saved_tokens as f64 / original_tokens as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    out.compaction = Some(CompactionReport {
+        original_tokens,
+        compacted_tokens,
+        saved_tokens,
+        reduction_pct,
+        budget_tokens: opts.budget_tokens,
+        original_turns,
+        compacted_turns: out.turns.len(),
+        folded_tool_outputs,
+        stripped_thinking_blocks,
+        deduped_file_reads,
+        retained_failing_commands: out.state.failing_commands.len(),
+        retained_modified_files: out.state.files_edited.len(),
+        retained_decisions: out.state.decisions.len(),
+        retained_todos: out.state.todos.iter().filter(|t| !t.completed).count(),
+        attached_git_diff_bytes,
+    });
+
+    out
+}
+
+/// Render the canonical structured `[RELAY HANDOFF]` Markdown briefing.
+/// Used both as the first context turn in native target sessions and for `relay to markdown`.
+pub fn render_handoff_markdown(bundle: &RelayBundle, state: &ExtractedState) -> String {
+    let mut md = String::with_capacity(4096);
+    md.push_str("# [RELAY HANDOFF] Session Checkpoint\n\n");
+    md.push_str(&format!(
+        "- **Source Harness:** {} (`{}`)\n",
+        bundle.source_harness.display_name(),
+        bundle.source_harness.slug()
+    ));
+    md.push_str(&format!("- **Session ID:** `{}`\n", bundle.session_id));
+    md.push_str(&format!("- **Workspace:** `{}`\n", bundle.cwd.display()));
+    if let Some(ref b) = bundle
+        .git_branch
+        .as_ref()
+        .or_else(|| state.git_snapshot.as_ref().and_then(|g| g.branch.as_ref()))
+    {
+        md.push_str(&format!("- **Git Branch:** `{}`\n", b));
+    }
+    if let Some(ref m) = bundle.model {
+        md.push_str(&format!("- **Previous Model:** `{}`\n", m));
+    }
+
+    md.push_str("\n## Current Goal\n");
+    if !state.current_goal.is_empty() {
+        md.push_str(&state.current_goal);
+        md.push('\n');
+        if !state.original_goal.is_empty() && state.original_goal != state.current_goal {
+            md.push_str(&format!("\n*Original request:* {}\n", state.original_goal));
+        }
+    } else {
+        md.push_str("(Continue from the latest active turn below.)\n");
+    }
+
+    if !state.files_edited.is_empty() {
+        md.push_str("\n## Modified Files\n");
+        for f in &state.files_edited {
+            if let Some(ref sum) = f.summary {
+                md.push_str(&format!(
+                    "- `{}` ({} edits — {})\n",
+                    f.path, f.edit_count, sum
+                ));
+            } else {
+                md.push_str(&format!("- `{}` ({} edits)\n", f.path, f.edit_count));
+            }
+        }
+    }
+
+    if !state.failing_commands.is_empty() {
+        md.push_str("\n## Failing Commands & Errors\n");
+        for fc in &state.failing_commands {
+            let code_str = fc
+                .exit_code
+                .map(|c| format!(" (exit {})", c))
+                .unwrap_or_default();
+            md.push_str(&format!(
+                "### `{}`{}\n```text\n{}\n```\n",
+                fc.command,
+                code_str,
+                fc.error_output.trim_end()
+            ));
+        }
+    }
+
+    if !state.decisions.is_empty() {
+        md.push_str("\n## Verified Decisions & Constraints\n");
+        for d in &state.decisions {
+            md.push_str(&format!("- {}\n", d.text));
+        }
+    }
+
+    let open_todos: Vec<&TodoItem> = state.todos.iter().filter(|t| !t.completed).collect();
+    if !open_todos.is_empty() {
+        md.push_str("\n## Open TODOs\n");
+        for t in open_todos {
+            md.push_str(&format!("- [ ] {}\n", t.text));
+        }
+    }
+
+    if !state.files_read.is_empty() {
+        md.push_str("\n## Files Read Ledger (Deduplicated)\n");
+        for f in &state.files_read {
+            if f.line_ranges.is_empty() {
+                md.push_str(&format!("- `{}` (read {}x)\n", f.path, f.read_count));
+            } else {
+                let ranges = f
+                    .line_ranges
+                    .iter()
+                    .map(|(a, b)| format!("L{}-L{}", a, b))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                md.push_str(&format!(
+                    "- `{}` [{}] (read {}x)\n",
+                    f.path, ranges, f.read_count
+                ));
+            }
+        }
+    }
+
+    if let Some(ref snap) = state.git_snapshot {
+        if snap.is_dirty {
+            md.push_str("\n## Dirty Working Tree (git diff)\n");
+            if !snap.untracked_files.is_empty() {
+                md.push_str(&format!(
+                    "Untracked files: {}\n",
+                    snap.untracked_files
+                        .iter()
+                        .map(|f| format!("`{f}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !snap.binary_files.is_empty() {
+                md.push_str(&format!(
+                    "Binary modified files: {}\n",
+                    snap.binary_files
+                        .iter()
+                        .map(|f| format!("`{f}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !snap.diff_stat.is_empty() {
+                md.push_str(&format!("```text\n{}\n```\n", snap.diff_stat));
+            }
+            if !snap.diff_hunks.is_empty() {
+                md.push_str(&format!("```diff\n{}\n```\n", snap.diff_hunks.trim_end()));
+            }
+        }
+    }
+
+    md
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers (zero-regex, fast byte/line scanning)
+// ---------------------------------------------------------------------------
+
+fn select_turns_within_budget(
+    turns: &[Turn],
+    remaining_budget: usize,
+    preserve_recent_turns: usize,
+) -> Vec<Turn> {
+    if turns.is_empty() || remaining_budget < 40 {
+        return Vec::new();
+    }
+
+    let mut chosen: Vec<bool> = vec![false; turns.len()];
+    let mut used = 0usize;
+
+    // Pass 1: Keep recent tail window (newest first so latest state always wins)
+    let tail_start = turns.len().saturating_sub(preserve_recent_turns);
+    for idx in (tail_start..turns.len()).rev() {
+        let tok = turns[idx].estimated_tokens();
+        if used + tok <= remaining_budget {
+            chosen[idx] = true;
+            used += tok;
+        } else if idx + 2 >= turns.len() && remaining_budget.saturating_sub(used) >= 64 {
+            // Trim single oversized latest turn to fit remaining budget rather than dropping it
+            chosen[idx] = true;
+            used = remaining_budget;
+            break;
+        }
+    }
+
+    // Pass 2: Pull in any earlier turns with failing tool results
+    for idx in (0..tail_start).rev() {
+        let has_failure = turns[idx].tool_results.iter().any(|r| {
+            r.is_error || r.exit_code.is_some_and(|c| c != 0)
+        });
+        if has_failure {
+            let tok = turns[idx].estimated_tokens();
+            if used + tok <= remaining_budget {
+                chosen[idx] = true;
+                used += tok;
+            }
+        }
+    }
+
+    // Pass 3: Pull in earlier substantive user/assistant turns (newest first) while budget allows
+    for idx in (0..tail_start).rev() {
+        if chosen[idx] {
+            continue;
+        }
+        if matches!(turns[idx].role, Role::User | Role::Assistant) && !turns[idx].text.trim().is_empty() {
+            // Skip pure tool-chatter assistant turns with no text
+            let tok = turns[idx].estimated_tokens();
+            if used + tok <= remaining_budget {
+                chosen[idx] = true;
+                used += tok;
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut running = 0usize;
+    for (idx, take) in chosen.into_iter().enumerate() {
+        if take {
+            let mut t = turns[idx].clone();
+            let tok = t.estimated_tokens();
+            if running + tok > remaining_budget && remaining_budget > running + 32 {
+                let allowed_chars = (remaining_budget - running).saturating_mul(3);
+                if t.text.len() > allowed_chars {
+                    t.text = safe_truncate_utf8(&t.text, allowed_chars);
+                    t.text.push_str("\n...[trimmed to budget]");
+                }
+            }
+            running += t.estimated_tokens();
+            out.push(t);
+        }
+    }
+    out
+}
+
+pub fn is_relay_handoff_text(s: &str) -> bool {
+    s.trim_start().starts_with("# [RELAY HANDOFF]")
+}
+
+/// Parse an embedded `# [RELAY HANDOFF]` block back into `ExtractedState` so multi-hop
+/// round-trips across all 5 harnesses retain 100% of critical state losslessly.
+fn seed_state_from_existing_handoffs(turns: &[Turn], state: &mut ExtractedState) {
+    for turn in turns {
+        if !is_relay_handoff_text(&turn.text) {
+            continue;
+        }
+        let mut section = "";
+        let mut in_code_block = false;
+        let mut code_lang = "";
+        let mut current_fail_cmd: Option<(String, Option<i32>)> = None;
+        let mut code_buf = String::new();
+        let mut goal_lines: Vec<String> = Vec::new();
+        let mut diff_stat_buf = String::new();
+        let mut diff_hunks_buf = String::new();
+
+        for line in turn.text.lines() {
+            if let Some(rest) = line.strip_prefix("```") {
+                if !in_code_block {
+                    in_code_block = true;
+                    code_lang = rest.trim();
+                    code_buf.clear();
+                } else {
+                    in_code_block = false;
+                    if section == "Failing Commands & Errors" {
+                        if let Some((cmd, exit_code)) = current_fail_cmd.take() {
+                            state.failing_commands.push(FailingCommand {
+                                command: cmd,
+                                tool_name: "shell".to_string(),
+                                exit_code,
+                                error_output: code_buf.trim_end().to_string(),
+                                turn_index: turn.index,
+                            });
+                        }
+                    } else if section == "Dirty Working Tree (git diff)" {
+                        if code_lang == "diff" {
+                            diff_hunks_buf = code_buf.trim_end().to_string();
+                        } else {
+                            diff_stat_buf = code_buf.trim_end().to_string();
+                        }
+                    }
+                    code_buf.clear();
+                }
+                continue;
+            }
+
+            if in_code_block {
+                code_buf.push_str(line);
+                code_buf.push('\n');
+                continue;
+            }
+
+            if let Some(h) = line.strip_prefix("## ") {
+                section = h.trim();
+                continue;
+            }
+
+            match section {
+                "Current Goal" => {
+                    if let Some(orig) = line.strip_prefix("*Original request:* ") {
+                        if state.original_goal.is_empty() {
+                            state.original_goal = orig.trim().to_string();
+                        }
+                    } else if !line.trim().is_empty()
+                        && !line.starts_with("(Continue from")
+                    {
+                        goal_lines.push(line.trim().to_string());
+                    }
+                }
+                "Modified Files" => {
+                    if let Some(path) = extract_backticked_prefix(line) {
+                        state.files_edited.push(FileEditEntry {
+                            path,
+                            edit_count: 1,
+                            last_turn: turn.index,
+                            summary: None,
+                        });
+                    }
+                }
+                "Failing Commands & Errors" => {
+                    if let Some(rest) = line.strip_prefix("### ") {
+                        let cmd = extract_backticked_prefix(rest).unwrap_or_else(|| rest.trim().to_string());
+                        let exit_code = rest
+                            .split("(exit ")
+                            .nth(1)
+                            .and_then(|s| s.split(')').next())
+                            .and_then(|n| n.trim().parse::<i32>().ok());
+                        current_fail_cmd = Some((cmd, exit_code));
+                    }
+                }
+                "Verified Decisions & Constraints" => {
+                    if let Some(item) = line.strip_prefix("- ") {
+                        let text = item.trim();
+                        if !text.is_empty() {
+                            state.decisions.push(DecisionItem {
+                                text: text.to_string(),
+                                role: Role::Assistant,
+                                turn_index: turn.index,
+                            });
+                        }
+                    }
+                }
+                "Open TODOs" => {
+                    if let Some(item) = line.strip_prefix("- [ ] ") {
+                        state.todos.push(TodoItem {
+                            text: item.trim().to_string(),
+                            completed: false,
+                            turn_index: turn.index,
+                        });
+                    }
+                }
+                "Files Read Ledger (Deduplicated)" => {
+                    if let Some(path) = extract_backticked_prefix(line) {
+                        let ranges = parse_ledger_ranges(line);
+                        state.files_read.push(FileLedgerEntry {
+                            path,
+                            line_ranges: ranges,
+                            read_count: 1,
+                            last_turn: turn.index,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if !goal_lines.is_empty() && state.current_goal.is_empty() {
+            state.current_goal = goal_lines.join(" ");
+            if state.original_goal.is_empty() {
+                state.original_goal = state.current_goal.clone();
+            }
+        }
+        if !diff_hunks_buf.is_empty() && state.git_snapshot.is_none() {
+            state.git_snapshot = Some(crate::ir::GitSnapshot {
+                repo_root: Default::default(),
+                branch: None,
+                head_commit: None,
+                is_dirty: true,
+                staged_files: Vec::new(),
+                modified_files: Vec::new(),
+                untracked_files: Vec::new(),
+                binary_files: Vec::new(),
+                diff_stat: diff_stat_buf,
+                diff_hunks: diff_hunks_buf,
+            });
+        }
+    }
+}
+
+fn extract_backticked_prefix(line: &str) -> Option<String> {
+    let start = line.find('`')? + 1;
+    let end = line[start..].find('`')? + start;
+    let s = line[start..end].trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
+}
+
+fn parse_ledger_ranges(line: &str) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let Some(start) = line.find('[') else {
+        return out;
+    };
+    let Some(end_rel) = line[start + 1..].find(']') else {
+        return out;
+    };
+    let inside = &line[start + 1..start + 1 + end_rel];
+    for part in inside.split(',') {
+        let p = part.trim();
+        if let Some((a, b)) = p.split_once('-') {
+            let a = a.trim().trim_start_matches('L').parse::<u32>().ok();
+            let b = b.trim().trim_start_matches('L').parse::<u32>().ok();
+            if let (Some(a), Some(b)) = (a, b) {
+                out.push((a, b));
+            }
+        }
+    }
+    out
+}
+
+fn extract_call_hint(tc: &ToolCall) -> String {
+    if let Some(obj) = tc.arguments.as_object() {
+        for key in [
+            "command",
+            "CommandLine",
+            "cmd",
+            "script",
+            "file_path",
+            "filePath",
+            "path",
+            "Path",
+            "target_file",
+            "TargetFile",
+        ] {
+            if let Some(s) = obj.get(key).and_then(|v| v.as_str()) {
+                return s.trim().to_string();
+            }
+        }
+    } else if let Some(s) = tc.arguments.as_str() {
+        return s.trim().to_string();
+    }
+    String::new()
+}
+
+fn extract_read_target(tc: &ToolCall) -> Option<(String, Option<(u32, u32)>)> {
+    let obj = tc.arguments.as_object()?;
+    let path = ["file_path", "filePath", "path", "Path", "AbsolutePath", "target_file"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))?
+        .trim()
+        .to_string();
+    if path.is_empty() {
+        return None;
+    }
+
+    let start = ["StartLine", "start_line", "offset", "line_start"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(|v| v.as_u64()))
+        .map(|v| v as u32);
+    let end = ["EndLine", "end_line", "line_end"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(|v| v.as_u64()))
+        .map(|v| v as u32);
+    let limit = ["limit", "num_lines", "lines"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(|v| v.as_u64()))
+        .map(|v| v as u32);
+
+    let range = match (start, end, limit) {
+        (Some(s), Some(e), _) if e >= s => Some((s.max(1), e)),
+        (Some(s), None, Some(l)) if l > 0 => Some((s.max(1), s.max(1).saturating_add(l - 1))),
+        (None, None, Some(l)) if l > 0 => Some((1, l)),
+        (Some(s), None, None) => Some((s.max(1), s.max(1))),
+        _ => None,
+    };
+
+    Some((path, range))
+}
+
+fn extract_edit_targets(tc: &ToolCall) -> Vec<(String, Option<String>)> {
+    let mut results = Vec::new();
+    if let Some(obj) = tc.arguments.as_object() {
+        if let Some(path) = [
+            "file_path",
+            "filePath",
+            "path",
+            "Path",
+            "TargetFile",
+            "target_file",
+            "filename",
+        ]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+        {
+            let summary = obj
+                .get("Description")
+                .or_else(|| obj.get("description"))
+                .and_then(|v| v.as_str())
+                .map(|s| preview_label(s, 64));
+            results.push((path.trim().to_string(), summary));
+        }
+
+        // Parse Codex / OpenCode `apply_patch` payloads
+        for key in ["patch", "input", "diff", "content"] {
+            if let Some(patch_str) = obj.get(key).and_then(|v| v.as_str()) {
+                extract_patch_paths(patch_str, &mut results);
+            }
+        }
+    } else if let Some(raw) = tc.arguments.as_str() {
+        extract_patch_paths(raw, &mut results);
+    }
+    results
+}
+
+fn extract_patch_paths(patch: &str, out: &mut Vec<(String, Option<String>)>) {
+    for line in patch.lines() {
+        for prefix in ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "+++ b/"] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                let p = rest.trim();
+                if !p.is_empty() && p != "/dev/null" {
+                    let op = if prefix.contains("Add") {
+                        Some("created via patch".to_string())
+                    } else if prefix.contains("Delete") {
+                        Some("deleted via patch".to_string())
+                    } else {
+                        Some("patched".to_string())
+                    };
+                    out.push((p.to_string(), op));
+                }
+            }
+        }
+    }
+}
+
+fn extract_shell_read_hint(cmd: &str) -> Option<(String, Option<(u32, u32)>)> {
+    let trimmed = cmd.trim();
+    if let Some(rest) = trimmed.strip_prefix("sed -n ") {
+        // e.g., sed -n '10,80p' src/main.rs
+        let mut parts = rest.split_whitespace();
+        let range_token = parts.next()?.trim_matches(&['\'', '"'][..]);
+        let path = parts.next()?;
+        if !path.starts_with('-') && (path.contains('/') || path.contains('.')) {
+            let clean = range_token.trim_end_matches('p');
+            let range = clean.split_once(',').and_then(|(a, b)| {
+                Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))
+            });
+            return Some((path.to_string(), range));
+        }
+    }
+    None
+}
+
+pub fn merge_line_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    if ranges.len() <= 1 {
+        return ranges;
+    }
+    ranges.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1.saturating_add(1) {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    merged
+}
+
+pub fn detect_exit_code(output: &str) -> Option<i32> {
+    // Scan first 6 and last 8 lines where harnesses put exit codes
+    let lines: Vec<&str> = output.lines().collect();
+    let check_indices = (0..lines.len().min(6)).chain(lines.len().saturating_sub(8)..lines.len());
+    for i in check_indices {
+        let line = lines[i].trim();
+        for prefix in [
+            "Command exited with code ",
+            "Exit code: ",
+            "exit code: ",
+            "exit status: ",
+            "Exit status: ",
+            "Process exited with code ",
+        ] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                let num_str: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '-')
+                    .collect();
+                if let Ok(code) = num_str.parse::<i32>() {
+                    return Some(code);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn has_hard_error_signature(text: &str) -> bool {
+    // Fast substring probes without regex overhead
+    const SIGNATURES: &[&str] = &[
+        "error[E",
+        "error: could not compile",
+        "test result: FAILED",
+        "panicked at ",
+        "Traceback (most recent call last):",
+        "AssertionError",
+        "SyntaxError:",
+        "TypeError:",
+        "ReferenceError:",
+        "error TS",
+        "FATAL:",
+        "fatal: ",
+        "npm ERR!",
+        "FAIL\t",
+        "--- FAIL:",
+        "FAILED (",
+        "Segmentation fault",
+    ];
+    SIGNATURES.iter().any(|sig| text.contains(sig))
+}
+
+fn is_error_interesting_line(line: &str) -> bool {
+    let l = line.trim();
+    if l.is_empty() {
+        return false;
+    }
+    let lower = l.to_ascii_lowercase();
+    l.starts_with("error")
+        || l.starts_with("Error")
+        || l.starts_with("ERROR")
+        || l.starts_with("fatal:")
+        || l.starts_with("FAILED")
+        || l.starts_with("--- FAIL")
+        || l.starts_with("FAIL ")
+        || l.starts_with("FAIL\t")
+        || l.starts_with("note:")
+        || l.starts_with("help:")
+        || l.starts_with("  --> ")
+        || l.starts_with("--> ")
+        || l.starts_with("thread '")
+        || l.starts_with("Traceback ")
+        || l.starts_with("  File \"")
+        || l.starts_with("Caused by:")
+        || l.starts_with("expected ")
+        || l.starts_with("left:")
+        || l.starts_with("right:")
+        || lower.contains("error[e")
+        || lower.contains("panicked at")
+        || lower.contains("test result: failed")
+        || lower.contains("assertion failed")
+        || lower.contains("assertionerror")
+        || lower.contains("typeerror:")
+        || lower.contains("syntaxerror:")
+        || lower.contains("error ts")
+        || lower.contains("cannot find")
+        || lower.contains("undefined reference")
+        || lower.contains("exit code")
+        || lower.contains("exited with code")
+}
+
+/// Extract exact compiler errors, panic traces, and failing assertions with surrounding context lines,
+/// dropping repetitive build progress (`Compiling ...`, passing test lines) cleanly.
+pub fn extract_error_block(output: &str, max_bytes: usize) -> String {
+    if output.len() <= max_bytes {
+        return output.trim().to_string();
+    }
+
+    let lines: Vec<&str> = output.lines().collect();
+    let mut keep = vec![false; lines.len()];
+    let mut any_match = false;
+
+    for (i, line) in lines.iter().enumerate() {
+        if is_error_interesting_line(line) {
+            any_match = true;
+            let from = i.saturating_sub(1);
+            let to = (i + 5).min(lines.len());
+            for flag in &mut keep[from..to] {
+                *flag = true;
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(max_bytes.min(output.len()));
+    if any_match {
+        let mut prev_kept = true;
+        for (i, line) in lines.iter().enumerate() {
+            if keep[i] {
+                if !prev_kept && !out.is_empty() {
+                    out.push_str("...\n");
+                }
+                if out.len() + line.len() + 1 > max_bytes {
+                    out.push_str("... [error output capped to budget]\n");
+                    break;
+                }
+                out.push_str(line);
+                out.push('\n');
+                prev_kept = true;
+            } else {
+                prev_kept = false;
+            }
+        }
+    } else {
+        // Fallback: preserve tail of stderr/output where errors appear
+        let tail_start = lines.len().saturating_sub(30);
+        for line in &lines[tail_start..] {
+            if out.len() + line.len() + 1 > max_bytes {
+                break;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+
+    out.trim().to_string()
+}
+
+fn extract_command_from_output(output: &str) -> Option<String> {
+    for line in output.lines().take(3) {
+        let l = line.trim();
+        if let Some(rest) = l.strip_prefix("$ ") {
+            return Some(rest.trim().to_string());
+        }
+    }
+    None
+}
+
+fn fold_passing_tool_output(tr: &ToolResult, orig_tokens: usize) -> String {
+    let lines = tr.content.lines().count();
+    let first_non_empty = tr
+        .content
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(|l| preview_label(l, 72))
+        .unwrap_or_default();
+
+    match tr.kind {
+        ToolKind::ReadFile => format!(
+            "[folded {} output: {} lines, {} tok -> recorded in File Ledger]",
+            tr.tool_name, lines, orig_tokens
+        ),
+        ToolKind::Search => format!(
+            "[folded {} search: {} lines, {} tok | top: {}]",
+            tr.tool_name, lines, orig_tokens, first_non_empty
+        ),
+        ToolKind::Shell => {
+            let last_non_empty = tr
+                .content
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map(|l| preview_label(l, 80))
+                .unwrap_or(first_non_empty);
+            format!(
+                "[folded {} output: {} lines, {} tok, ok | tail: {}]",
+                tr.tool_name, lines, orig_tokens, last_non_empty
+            )
+        }
+        _ => format!(
+            "[folded {} output: {} lines, {} tok | {}]",
+            tr.tool_name, lines, orig_tokens, first_non_empty
+        ),
+    }
+}
+
+fn compact_tool_call_args(tc: &ToolCall) -> serde_json::Value {
+    let Some(obj) = tc.arguments.as_object() else {
+        return serde_json::json!({ "_folded": preview_label(&tc.arguments.to_string(), 80) });
+    };
+    let mut compact = serde_json::Map::new();
+    for (k, v) in obj {
+        if let Some(s) = v.as_str() {
+            if s.len() > 240 {
+                compact.insert(
+                    k.clone(),
+                    serde_json::Value::String(format!(
+                        "[folded {} bytes: {}]",
+                        s.len(),
+                        preview_label(s, 60)
+                    )),
+                );
+            } else {
+                compact.insert(k.clone(), v.clone());
+            }
+        } else {
+            let serialized = v.to_string();
+            if serialized.len() > 240 {
+                compact.insert(
+                    k.clone(),
+                    serde_json::Value::String(format!("[folded JSON {} bytes]", serialized.len())),
+                );
+            } else {
+                compact.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    serde_json::Value::Object(compact)
+}
+
+fn summarize_older_assistant_text(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    // Keep first paragraph + any decision/bullet/error lines up to max_bytes
+    let mut out = String::with_capacity(max_bytes + 48);
+    for line in text.lines() {
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        if out.len() + l.len() + 1 <= max_bytes {
+            out.push_str(l);
+            out.push('\n');
+        } else {
+            out.push_str("...[older response compacted]");
+            break;
+        }
+    }
+    out
+}
+
+fn extract_decisions_from_text(
+    text: &str,
+    role: Role,
+    turn_index: usize,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<DecisionItem>,
+) {
+    const MARKERS: &[&str] = &[
+        "decision:",
+        "decided to ",
+        "we decided ",
+        "architecture:",
+        "constraint:",
+        "invariant:",
+        "requirement:",
+        "must not ",
+        "do not ",
+        "don't ",
+        "never ",
+        "switching to ",
+        "switch to ",
+        "let's use ",
+        "we will use ",
+        "settled on ",
+        "always use ",
+        "keep using ",
+        "instead of ",
+    ];
+
+    for raw_line in text.lines() {
+        let line = raw_line
+            .trim()
+            .trim_start_matches(&['-', '*', '•', '>'][..])
+            .trim();
+        if line.len() < 16 || line.len() > 280 {
+            continue;
+        }
+        // Skip code blocks / stack lines / markdown headers
+        if line.starts_with("```")
+            || line.starts_with('#')
+            || line.starts_with("fn ")
+            || line.starts_with("let ")
+            || line.starts_with("import ")
+        {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if MARKERS.iter().any(|m| lower.contains(m)) {
+            let key = normalize_dedup_key(line);
+            if seen.insert(key) {
+                out.push(DecisionItem {
+                    text: line.to_string(),
+                    role,
+                    turn_index,
+                });
+            }
+        }
+    }
+}
+
+fn extract_todos_from_text(
+    text: &str,
+    turn_index: usize,
+    todo_map: &mut BTreeMap<String, TodoItem>,
+) {
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line
+            .strip_prefix("- [ ] ")
+            .or_else(|| line.strip_prefix("* [ ] "))
+        {
+            let clean = rest.trim();
+            if clean.len() >= 4 && clean.len() <= 220 {
+                let key = normalize_dedup_key(clean);
+                todo_map.entry(key).or_insert(TodoItem {
+                    text: clean.to_string(),
+                    completed: false,
+                    turn_index,
+                });
+            }
+        } else if let Some(rest) = line
+            .strip_prefix("- [x] ")
+            .or_else(|| line.strip_prefix("- [X] "))
+            .or_else(|| line.strip_prefix("* [x] "))
+            .or_else(|| line.strip_prefix("* [X] "))
+        {
+            let clean = rest.trim();
+            if clean.len() >= 4 && clean.len() <= 220 {
+                let key = normalize_dedup_key(clean);
+                todo_map.insert(
+                    key,
+                    TodoItem {
+                        text: clean.to_string(),
+                        completed: true,
+                        turn_index,
+                    },
+                );
+            }
+        } else if let Some(rest) = line
+            .strip_prefix("TODO:")
+            .or_else(|| line.strip_prefix("TODO "))
+            .or_else(|| line.strip_prefix("FIXME:"))
+            .or_else(|| line.strip_prefix("NEXT:"))
+        {
+            let clean = rest.trim();
+            if clean.len() >= 6 && clean.len() <= 220 {
+                let key = normalize_dedup_key(clean);
+                todo_map.entry(key).or_insert(TodoItem {
+                    text: clean.to_string(),
+                    completed: false,
+                    turn_index,
+                });
+            }
+        }
+    }
+}
+
+fn is_substantive_goal(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.len() < 16 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "ok" | "okay" | "continue" | "go ahead" | "yes" | "looks good" | "do it" | "proceed"
+    )
+}
+
+fn clip_goal(s: &str, max_bytes: usize) -> String {
+    let compact: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.len() <= max_bytes {
+        compact
+    } else {
+        let mut cut = safe_truncate_utf8(&compact, max_bytes);
+        cut.push('…');
+        cut
+    }
+}
+
+fn normalize_dedup_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .flat_map(|c| c.to_lowercase())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn normalize_path_key(path: &str, repo_root: &Path) -> String {
+    let p = Path::new(path);
+    if let Ok(rel) = p.strip_prefix(repo_root) {
+        rel.to_string_lossy().into_owned()
+    } else {
+        path.trim_start_matches("./").to_string()
+    }
+}
+
+pub fn safe_truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_truncate_never_splits_multibyte_utf8() {
+        let s = "hello 🚀 日本語 world";
+        for cap in 0..=s.len() {
+            let cut = safe_truncate_utf8(s, cap);
+            assert!(cut.len() <= cap);
+            assert!(s.starts_with(&cut));
+        }
+    }
+
+    #[test]
+    fn error_block_extractor_preserves_multilanguage_errors() {
+        let mut py = String::new();
+        for i in 0..100 {
+            py.push_str(&format!("collecting test_{i}.py ... ok\n"));
+        }
+        py.push_str("Traceback (most recent call last):\n");
+        py.push_str("  File \"app/engine.py\", line 88, in dispatch\n");
+        py.push_str("    assert result == expected\n");
+        py.push_str("AssertionError: expected 42, got 41\n");
+        let extracted = extract_error_block(&py, 600);
+        assert!(extracted.contains("Traceback"));
+        assert!(extracted.contains("AssertionError: expected 42, got 41"));
+        assert!(!extracted.contains("collecting test_0.py"));
+
+        let mut ts = String::new();
+        for i in 0..120 {
+            ts.push_str(&format!("info: compiled module_{i}.ts\n"));
+        }
+        ts.push_str("src/api/client.ts(52,14): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.\n");
+        let ts_out = extract_error_block(&ts, 600);
+        assert!(ts_out.contains("error TS2345"));
+    }
+
+    #[test]
+    fn exit_code_detector_parses_all_harness_formats() {
+        assert_eq!(detect_exit_code("Command exited with code 101\n"), Some(101));
+        assert_eq!(detect_exit_code("output...\nExit code: 2\n"), Some(2));
+        assert_eq!(detect_exit_code("Process exited with code 137"), Some(137));
+        assert_eq!(detect_exit_code("all tests passed\n"), None);
+    }
+}

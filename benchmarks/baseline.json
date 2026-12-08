@@ -1,0 +1,119 @@
+{
+  "fork_benchmark": {
+    "dirty_worktree_max_ms": 129.93,
+    "dirty_worktree_median_ms": 127.16,
+    "dirty_worktree_min_ms": 125.37,
+    "runs": 5,
+    "target_met": true
+  },
+  "generated_at": "2026-12-07T23:47:42.263535+00:00",
+  "machine": "macos-aarch64",
+  "targets": {
+    "10mb_pipeline_ms_max": 150.0,
+    "bloat_reduction_pct_min": 75.0,
+    "critical_state_retention_pct": 100.0,
+    "fork_dirty_worktree_ms_max": 250.0
+  },
+  "transcript_benchmarks": [
+    {
+      "budget_tokens": 12000,
+      "cli_e2e_ms_median": 37.52,
+      "compact_ms_median": 32.22,
+      "compacted_tokens": 1488,
+      "critical_state_retention": {
+        "decisions": true,
+        "dirty_git_diff": true,
+        "failing_stderr": true,
+        "goal": true,
+        "modified_files": true,
+        "open_todos": true,
+        "passed": true,
+        "score": "6/6"
+      },
+      "emit_ms_median": 0.2,
+      "input_bytes": 274407,
+      "original_tokens": 77892,
+      "parse_ms_median": 0.34,
+      "pipeline_ms_median": 32.76,
+      "reduction_pct": 98.09,
+      "runs": 5,
+      "throughput_mb_per_sec": 7.99,
+      "workload": "250KB_typical"
+    },
+    {
+      "budget_tokens": 12000,
+      "cli_e2e_ms_median": 34.71,
+      "compact_ms_median": 32.16,
+      "compacted_tokens": 2813,
+      "critical_state_retention": {
+        "decisions": true,
+        "dirty_git_diff": true,
+        "failing_stderr": true,
+        "goal": true,
+        "modified_files": true,
+        "open_todos": true,
+        "passed": true,
+        "score": "6/6"
+      },
+      "emit_ms_median": 0.27,
+      "input_bytes": 1080326,
+      "original_tokens": 307812,
+      "parse_ms_median": 0.62,
+      "pipeline_ms_median": 32.97,
+      "reduction_pct": 99.09,
+      "runs": 5,
+      "throughput_mb_per_sec": 31.25,
+      "workload": "1MB"
+    },
+    {
+      "budget_tokens": 12000,
+      "cli_e2e_ms_median": 50.66,
+      "compact_ms_median": 36.89,
+      "compacted_tokens": 11946,
+      "critical_state_retention": {
+        "decisions": true,
+        "dirty_git_diff": true,
+        "failing_stderr": true,
+        "goal": true,
+        "modified_files": true,
+        "open_todos": true,
+        "passed": true,
+        "score": "6/6"
+      },
+      "emit_ms_median": 0.56,
+      "input_bytes": 10518506,
+      "original_tokens": 2999792,
+      "parse_ms_median": 3.27,
+      "pipeline_ms_median": 40.65,
+      "reduction_pct": 99.6,
+      "runs": 5,
+      "throughput_mb_per_sec": 246.77,
+      "workload": "10MB"
+    },
+    {
+      "budget_tokens": 12000,
+      "cli_e2e_ms_median": 100.17,
+      "compact_ms_median": 56.11,
+      "compacted_tokens": 11946,
+      "critical_state_retention": {
+        "decisions": true,
+        "dirty_git_diff": true,
+        "failing_stderr": true,
+        "goal": true,
+        "modified_files": true,
+        "open_todos": true,
+        "passed": true,
+        "score": "6/6"
+      },
+      "emit_ms_median": 0.63,
+      "input_bytes": 52442698,
+      "original_tokens": 14955632,
+      "parse_ms_median": 14.67,
+      "pipeline_ms_median": 71.02,
+      "reduction_pct": 99.92,
+      "runs": 3,
+      "throughput_mb_per_sec": 704.21,
+      "workload": "50MB"
+    }
+  ]
+}
